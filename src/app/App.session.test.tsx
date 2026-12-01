@@ -17,6 +17,33 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("resumes a saved two-player Forge Commander game and shows both command zones", async () => {
+  localStorage.setItem("novatable.session.v1", user.id);
+  localStorage.setItem("novatable.cards.installed.v2", JSON.stringify({ count: 10, version: "qa", artworkRevision: 1 }));
+  localStorage.setItem("novatable.platform.v1", JSON.stringify({
+    accounts: [{ ...user, passwordHash: "remote", createdAt: 1 }], directory: [], friendships: [], lobbies: [], invites: [], decks: [],
+  }));
+  storeRemoteToken("valid-token");
+  const players = [user, friend].map((player) => ({ id: player.id, name: player.displayName, avatar: player.avatar,
+    local: player.id === user.id, commander: "Isamaru", cards: [] }));
+  localStorage.setItem(`novatable.active-game.${user.id}`, JSON.stringify({
+    gameId: "resume-duel", players, lobbyName: "Commander Night", startingLife: 40, seed: 1, engine: "forge", leagueEligible: false,
+  }));
+  const state = { status: "playing", type: "priority", prompt: 7, seat: user.id, activeSeat: user.id,
+    phase: "MAIN1", turn: 1, stack: [], hand: [], choices: ["pass"], pending: false,
+    players: players.map((player, index) => ({ id: player.id, life: 40, handCount: 7, libraryCount: 92,
+      battlefield: [], graveyard: [], exile: [], command: [{ id: index + 10, name: "Isamaru", tapped: false }] })),
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/games/resume-duel/forge" ? json(state) : json([])));
+  render(<App />);
+  const table = within(await screen.findByRole("main", { name: "Forge Commander table" }));
+  const pilot = within(await table.findByRole("region", { name: "Pilot battlefield" }));
+  expect(pilot.getByRole("button", { name: "Command 1" })).toBeInTheDocument();
+  const rival = within(table.getByRole("region", { name: "Mira battlefield" }));
+  expect(rival.getByRole("button", { name: "Command 1" })).toBeInTheDocument();
+  expect(table.getByRole("button", { name: "Pass priority" })).toBeEnabled();
+});
+
 it("returns to login after the current token is rejected while sending a friend request and preserves decks", async () => {
   localStorage.setItem("novatable.session.v1", user.id);
   localStorage.setItem("novatable.cards.installed.v2", JSON.stringify({ count: 10, version: "qa", artworkRevision: 1 }));

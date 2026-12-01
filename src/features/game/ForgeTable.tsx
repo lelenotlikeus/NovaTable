@@ -419,7 +419,7 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
   const notice = error && <p role="alert" className="forge-error">{error}</p>;
   const renderZones = (seat: Seat) => <div className="forge-zones" role="group" aria-label={`${name(seat.id)} zones`}>
       <ForgePile label="Library" count={seat.libraryCount} library />
-      {(["graveyard", "exile", "command"] as const).filter((key) => key !== "command" || (!duel && mode !== "cube")).map((key) => {
+      {(["graveyard", "exile", "command"] as const).filter((key) => key !== "command" || mode !== "cube").map((key) => {
         const open = zone?.seat === seat.id && zone.key === key;
         const card = seat[key].at(-1);
         return <ForgePile key={key} label={zoneNames[key]} count={seat[key].length} card={card} open={open} onArtwork={openArtworkMenu} onOpen={() => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { UserProfile } from "../../domain/platform/types";
 import { decksFor, saveDeck } from "../../infrastructure/localPlatform";
@@ -61,7 +61,37 @@ it("offers Forge for Commander when the server supports it, and keeps manual pla
   expect(screen.getByRole("spinbutton", { name: "Starting life" })).toBeEnabled();
 });
 
+it("starts the regular Forge lobby with two ready players and keeps the remaining slots open until start", async () => {
+  const user: UserProfile = { id: "duel-host", username: "sam", displayName: "Sam", avatar: "S", presence: "online" };
+  const room = { id: "duel-room", code: "DUEL", name: "Commander Night", engine: "forge", format: "Commander", status: "waiting",
+    hostId: user.id, privacy: "private", maxPlayers: 4, startingLife: 40, messages: [],
+    players: [user.id, "duel-rival"].map((id, i) => ({ id, userId: id, username: id, displayName: id, commander: "Isamaru",
+      avatar: id[0], ready: true, host: i === 0 })),
+  };
+  vi.mocked(remoteApi).mockImplementation(async (path, request) => {
+    if (path === "/health") return { status: "ok", forge: true } as never;
+    if (path === "/lobbies" && request?.method === "POST") return room as never;
+    if (path === "/lobbies/duel-room") return room as never;
+    if (path === "/lobbies/duel-room/actions") return { ...room, status: "in-game", leagueEligible: false } as never;
+    return [] as never;
+  });
+  const enter = vi.fn();
+  render(<PlatformApp user={user} onLogout={() => {}} onUserUpdated={() => {}} onStartGame={enter} />);
+  fireEvent.click(screen.getByRole("button", { name: "Create Lobby" }));
+  await screen.findByRole("combobox", { name: "Rules engine" });
+  fireEvent.click(screen.getByRole("button", { name: "Create Lobby" }));
+  const start = await screen.findByRole("button", { name: "Start Game" });
+  expect(start).toBeEnabled();
+  expect(screen.getAllByText("Open player slot")).toHaveLength(2);
+  expect(screen.getByText("Start now for an unranked 1v1, or wait for two more players.")).toBeVisible();
+  fireEvent.click(start);
+  await waitFor(() => expect(enter).toHaveBeenCalledWith(
+    [expect.objectContaining({ id: user.id, local: true }), expect.objectContaining({ id: "duel-rival", local: false })],
+    40, room.name, room.id, expect.anything(), "forge", false));
+});
+
 it("resumes the same Forge table from Home without joining the room again", async () => {
+  vi.mocked(remoteApi).mockClear();
   const user: UserProfile = { id: "host", username: "sam", displayName: "Sam", avatar: "S", presence: "online" };
   const activeTable = { id: "active-pod", name: "Thursday pod", format: "Commander", engine: "forge", status: "in-game", leagueEligible: true,
     players: ["host", "north", "west", "east"].map((id) => ({ userId: id, displayName: id, commander: "Isamaru", avatar: id[0] })) };

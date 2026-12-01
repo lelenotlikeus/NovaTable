@@ -494,6 +494,7 @@ button.forge-pile { cursor: pointer; }
   .forge-rail-seat > header { display: flex; justify-content: space-between; gap: 4px; }
   .forge-rail-seat .forge-life { font-size: 21px; }
   .forge-rail-seat .forge-zones { grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: 60px; border: 0; padding: 0; }
+  .forge-rail-seat .forge-zones:has(> :nth-child(4)) { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .forge-rail-seat .forge-pile-label { display: grid; justify-items: center; gap: 1px; line-height: 1.1; }
   .forge-side .forge-auto-pass { order: 4; }
   .forge-side .forge-rail-local { order: 5; }

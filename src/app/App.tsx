@@ -25,7 +25,9 @@ function restoreGame(): ActiveGame | null {
   try {
     const user = currentUser();
     const saved = JSON.parse(localStorage.getItem(`novatable.active-game.${user?.id}`) || "null") as ActiveGame | null;
-    return saved?.gameId && saved.players?.length === 4 && saved.players.some((player) => player.id === user?.id && player.local) ? saved : null;
+    const seats = saved?.players?.length;
+    return saved?.gameId && (seats === 4 || (seats === 2 && saved.engine === "forge")) &&
+      saved.players.some((player) => player.id === user?.id && player.local) ? saved : null;
   } catch { return null; }
 }
 

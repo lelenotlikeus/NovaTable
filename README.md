@@ -106,7 +106,9 @@ npm run dev -- --host 127.0.0.1 --port 1421 --strictPort
 ```
 
 Enter a new Vintage Cube draft match from the bracket or start a Commander
-lobby with the Forge rules engine. From a legacy/manual table, **Forge preview → Start Forge** opens
+lobby with the Forge rules engine. The same Commander lobby can start when two
+or four players are Ready. Two-player games use 40 life and are unranked.
+From a legacy/manual table, **Forge preview → Start Forge** opens
 a separate unranked game; the other players can open the same preview from
 their board. The server projects each seat's own hand and current actions.
 For live Forge Commander matches, **Home → Your Forge tables → Resume game**

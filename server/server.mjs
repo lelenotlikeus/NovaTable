@@ -377,9 +377,13 @@ async function lobbyAction(lobby, user, input) {
       if (lobby.hostId !== user.id) throw new Error("Only the host can remove players.");
       lobby.players = lobby.players.filter((candidate) => candidate.id !== input.playerId || candidate.host);
       break;
-    case "start":
+    case "start": {
       if (lobby.hostId !== user.id) throw new Error("Only the host can start the game.");
-      if (lobby.players.length !== lobby.maxPlayers || lobby.players.some((candidate) => !candidate.ready)) throw new Error("Fill every seat and make sure every player is ready.");
+      const forgeCommander = lobby.engine === "forge" && lobby.format === "Commander";
+      const allowedSize = forgeCommander ? [2, 4].includes(lobby.players.length) : lobby.players.length === lobby.maxPlayers;
+      if (!allowedSize || lobby.players.some((candidate) => !candidate.ready)) {
+        throw new Error(forgeCommander ? "Forge Commander needs two or four players, all Ready." : "Fill every seat and make sure every player is ready.");
+      }
       if (lobby.engine === "forge") {
         if (!forgeSessions) throw new Error("Forge is offline on this server.");
         const leagueEligible = realCommanderPod(lobby, data.accounts);
@@ -404,6 +408,7 @@ async function lobbyAction(lobby, user, input) {
       lobby.gameSeed = randomBytes(4).readUInt32LE() || 1;
       data.games[lobby.id] = { engine: lobby.engine, startedAt: Date.now(), sequence: 0, actions: [], activePlayerId: lobby.players[0].userId, phaseIndex: 0 };
       break;
+    }
     default: throw new Error("Unknown lobby action.");
   }
 }

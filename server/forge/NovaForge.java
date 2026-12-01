@@ -1905,7 +1905,8 @@ public final class NovaForge {
     private static void play(Setup setup) {
         boolean commander = "commander".equals(setup.format());
         if (!commander && !"cube".equals(setup.format())) throw new IllegalArgumentException("Expected cube or commander.");
-        if (setup.seats().size() != (commander ? 4 : 2)) throw new IllegalArgumentException("Wrong seat count.");
+        int seats = setup.seats().size();
+        if (seats != 2 && !(commander && seats == 4)) throw new IllegalArgumentException("Wrong seat count.");
         var ids = new java.util.HashSet<String>();
         var type = commander ? GameType.Commander : GameType.Constructed;
         var rules = new GameRules(type);

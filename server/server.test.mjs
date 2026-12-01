@@ -144,6 +144,79 @@ try {
   const twice = await request(`/games/${devLobby.id}/actions`, users[0].token, duplicate);
   assert.equal(once.sequence, twice.sequence);
   assert.equal((await request(`/games/${devLobby.id}/actions?after=22`, users[0].token)).length, 1);
+  if (forgeChecks) {
+    const [host, rival, third] = users;
+    const input = { name: "Commander with one opponent", format: "Commander", engine: "forge", maxPlayers: 4, startingLife: 40 };
+    const room = await request("/lobbies", host.token, input);
+    const actions = `/lobbies/${room.id}/actions`;
+    const table = `/games/${room.id}/forge`;
+    const duelDeck = { ...deck, commander: "Isamaru, Hound of Konda", cards: [{ name: "Plains", quantity: 99 }] };
+    const ready = async (player) => {
+      await request(actions, player.token, { action: "deck", deck: duelDeck });
+      await request(actions, player.token, { action: "ready", ready: true });
+    };
+    await ready(host);
+    await assert.rejects(request(actions, host.token, { action: "start" }), /two or four players/);
+    await request(actions, rival.token, { action: "join" });
+    await assert.rejects(request(actions, host.token, { action: "start" }), /all Ready/);
+    await ready(rival);
+    const threeSeats = await request(actions, third.token, { action: "join" });
+    await ready(third);
+    await assert.rejects(request(actions, host.token, { action: "start" }), /two or four players/);
+    await request(actions, host.token, { action: "kick", playerId: threeSeats.players[2].id });
+    await assert.rejects(request(actions, rival.token, { action: "start" }), /Only the host/);
+    const started = await request(actions, host.token, { action: "start" });
+    assert.equal(started.maxPlayers, 4);
+    assert.equal(started.players.length, 2);
+    assert.equal(started.leagueEligible, false);
+    assert.equal(started.status, "in-game");
+    await assert.rejects(request(actions, third.token, { action: "join" }), /already started/);
+    for (const seat of [host, rival]) {
+      const active = await request("/games/active", seat.token);
+      assert.ok(active.some(({ id }) => id === room.id), "Both seats can resume the same room");
+    }
+    let prompt = 0, cast = false, landed = false, mulligans = 0, finished;
+    const deadline = Date.now() + 65_000;
+    while (Date.now() < deadline) {
+      const state = await request(table, host.token);
+      if (state.status === "error") throw new Error(state.message);
+      if (state.status === "finished") { finished = state; break; }
+      if (state.status !== "playing" || state.prompt <= prompt) { await new Promise((resolve) => setTimeout(resolve, 25)); continue; }
+      const actor = [host, rival].find(({ user }) => user.id === state.seat);
+      assert.ok(actor);
+      const decision = actor === host ? state : await request(table, actor.token);
+      assert.equal(state.players.length, 2);
+      assert.ok(state.players.every((player) => player.life === 40));
+      const pilot = state.players.find((player) => player.id === host.user.id);
+      let action;
+      if (state.type === "startChoice") {
+        assert.ok(decision.choices.includes("startPlay") && decision.choices.includes("startDraw"));
+        action = "startPlay";
+      } else if (state.type === "openingHand") {
+        assert.equal(decision.hand.length, 7); mulligans++;
+        assert.ok(pilot.command.some((card) => card.name === duelDeck.commander));
+        action = "keep";
+      } else if (state.type === "attackers" || state.type === "blockers") action = "confirmCombat";
+      else {
+        assert.equal(state.type, "priority");
+        const commander = pilot.command.find((card) => card.name === duelDeck.commander);
+        const playCommander = commander && decision.choices.find((key) => key.startsWith(`cast:${commander.id}:`));
+        const playLand = !landed && actor === host && decision.choices.find((key) => key.startsWith("land:"));
+        if (playLand) { action = playLand; landed = true; }
+        else if (actor === host && playCommander && !cast) { action = playCommander; cast = true; }
+        else if (actor === rival && cast && pilot.battlefield.some((card) => card.name === duelDeck.commander)) action = "concede";
+        else action = "pass";
+      }
+      prompt = state.prompt;
+      await request(table, actor.token, { type: "decision", prompt, action });
+    }
+    assert.equal(mulligans, 2);
+    assert.ok(cast);
+    assert.equal(finished?.winner, host.user.id);
+    assert.match(finished.league.reason, /four real players/);
+    assert.equal(finished.leagueProgress, undefined);
+    console.log("Forge Commander 1v1 API: starts the same four-slot room with two ready seats, casts from command, and saves an unranked result.");
+  }
   const cube = await request("/cubes", users[0].token, { name: "Vintage Cube beta", size: 2 });
   assert.equal(cube.players.length, 1); assert.equal(cube.seed, undefined); assert.equal(cube.stock, undefined);
   await assert.rejects(request(`/cubes/${cube.id}`, users[1].token), /Join/);
