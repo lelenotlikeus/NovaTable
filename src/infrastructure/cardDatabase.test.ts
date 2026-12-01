@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { cardRecordFromScryfall, getCardByName, searchCardDatabase, setPreferredCardPrinting, type CardPrinting } from "./cardDatabase";
+import { cardRecordFromScryfall, cardRecordsFromCatalog, getCardByName, searchCardDatabase, setPreferredCardPrinting, type CardPrinting } from "./cardDatabase";
 
 const printing: CardPrinting = {
   name: "Sol Ring", nameLower: "sol ring", manaCost: "{1}", colorIdentity: [], typeLine: "Artifact",
@@ -28,6 +28,18 @@ describe("card artwork preferences", () => {
       ]
     }, "Treasure");
     expect(treasure).toMatchObject({ name: "Treasure", nameLower: "treasure", imageUrl: "treasure.jpg", typeLine: "Token Artifact — Treasure", otherFaceName: "Dinosaur", otherFaceImageUrl: "dinosaur.jpg" });
+  });
+
+  it("does not allow Art Series face aliases to replace a playable card", () => {
+    const regular = { name: "Infernal Grasp", type_line: "Instant", image_uris: { large: "stock.jpg" } };
+    const collectible = { name: "Infernal Grasp // Infernal Grasp", layout: "art_series", card_faces: [
+      { name: "Infernal Grasp", type_line: "Card", image_uris: { large: "signed.jpg" } },
+      { name: "Infernal Grasp", type_line: "Card", image_uris: { large: "back.jpg" } },
+    ] };
+    expect(cardRecordsFromCatalog([regular, collectible])).toEqual([expect.objectContaining({ imageUrl: "stock.jpg", stockArtwork: true })]);
+    for (const treatment of [{ full_art: true }, { textless: true }, { border_color: "borderless" }, { frame_effects: ["showcase"] }]) {
+      expect(cardRecordFromScryfall({ ...regular, ...treatment }).stockArtwork).toBe(false);
+    }
   });
 
   it("prefers large Scryfall artwork", () => {

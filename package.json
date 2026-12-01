@@ -1,17 +1,21 @@
 {
   "name": "novatable",
-  "version": "0.2.19",
+  "version": "0.2.24",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "playtest": "node scripts/playtest.mjs",
     "test": "vitest run",
-    "test:server": "node server/server.test.mjs",
+    "test:server": "node server/password-reset.test.mjs && node server/progression.test.mjs && node server/forge/sessions.test.mjs && node server/forge/readiness.test.mjs && node server/forge/recovery.test.mjs && node server/server.test.mjs",
+    "test:forge:flow": "node server/forge/match-flow.test.mjs",
+    "test:forge": "node server/forge/cube-pool.test.mjs && node server/forge/colors.test.mjs && node server/forge/protection.test.mjs && node server/forge/delve.test.mjs && node server/forge/trigger-targets.test.mjs && node server/forge/target-pairs.test.mjs && node server/forge/free-cast.test.mjs && node server/forge/hidden-choice.test.mjs && node server/forge/modal-faces.test.mjs && node server/forge/spell-copies.test.mjs && node server/forge/replay.test.mjs && node server/forge/worker.test.mjs",
     "test:watch": "vitest",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
+    "desktop:playtest": "node scripts/desktop-playtest.mjs",
     "desktop:build": "tauri build"
   },
   "dependencies": {

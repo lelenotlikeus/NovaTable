@@ -1,0 +1,7 @@
+{
+  "name": "novatable-server",
+  "private": true,
+  "dependencies": {
+    "nodemailer": "10.6.2"
+  }
+}

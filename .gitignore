@@ -2,6 +2,10 @@ node_modules/
 .env.production
 dist/
 .release-site/
+.playtest-web/
+.playtest-data/
+.playtest-desktop/
+/data/
 coverage/
 .vite/
 .idea/

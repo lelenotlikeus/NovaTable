@@ -1,18 +1,46 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { once as onceEvent } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 
-const port = 14747;
 const data = mkdtempSync(join(tmpdir(), "novatable-server-test-"));
-const process = spawn(globalThis.process.execPath, ["server/server.mjs"], {
+const forgeChecks = globalThis.process.env.NOVATABLE_FORGE_PREVIEW === "1" && Boolean(globalThis.process.env.NOVATABLE_FORGE_HOME);
+// Only the isolated test child has this IPC listener; the HTTP server has no clock override.
+const testClock = `process.on("message", (message) => {
+  if (!Number.isSafeInteger(message?.advance)) return;
+  const now = Date.now;
+  Date.now = () => now() + message.advance;
+  process.send("clock advanced");
+});`;
+const process = spawn(globalThis.process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(testClock)}`, "server/server.mjs"], {
   cwd: new URL("..", import.meta.url),
-  env: { ...globalThis.process.env, PORT: String(port), NOVATABLE_DATA: data },
-  stdio: "ignore"
+  env: { ...globalThis.process.env, PORT: "0", HOST: "127.0.0.1", NOVATABLE_DATA: data,
+    NOVATABLE_SMTP_HOST: "",
+    NOVATABLE_FORGE_PREVIEW: forgeChecks ? "1" : "0",
+    ...(forgeChecks ? { NOVATABLE_FORGE_MAX_ACTIVE: "4" } : {}) },
+  stdio: ["ignore", "pipe", "inherit", "ipc"]
 });
-const base = `http://127.0.0.1:${port}/api`;
+async function advanceClock(advance) {
+  const advanced = onceEvent(process, "message", { signal: AbortSignal.timeout(3000) });
+  process.send({ advance });
+  assert.equal((await advanced)[0], "clock advanced");
+}
+const listening = new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("Test API did not start.")), forgeChecks ? 65_000 : 5000);
+  timer.unref();
+  const lines = createInterface({ input: process.stdout });
+  lines.on("line", (line) => {
+    const match = /^NovaTable listening on (\d+)$/.exec(line);
+    if (match) { clearTimeout(timer); resolve(`http://127.0.0.1:${match[1]}/api`); }
+  });
+  process.once("error", reject);
+  process.once("exit", (code) => reject(new Error(`Test API exited (${code}).`)));
+});
+let base;
 const base32Decode = (value) => { const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; const bits = value.split("").map((char) => alphabet.indexOf(char).toString(2).padStart(5, "0")).join(""); return Buffer.from((bits.match(/.{8}/g) || []).map((byte) => parseInt(byte, 2))); };
 const totp = (secret) => { const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000))); const hash = createHmac("sha1", base32Decode(secret)).update(counter).digest(); const offset = hash[19] & 15; return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0"); };
 
@@ -28,12 +56,14 @@ async function request(path, token, input) {
 }
 
 try {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    try { await request("/health"); break; } catch { await new Promise((resolve) => setTimeout(resolve, 50)); }
-  }
+  base = await listening;
+  assert.deepEqual(await request("/health"), { status: "ok", forge: forgeChecks });
+  await assert.rejects(request("/password-reset/request", "", { email: "test@example.com" }), /not available on this server/);
   const users = [];
   const usernames = ["lele", "ale_", "jackomo", "player3"];
   for (let index = 0; index < 4; index++) users.push(await request("/register", "", { email: `player${index}@example.com`, username: usernames[index], password: "playtest123", displayName: `Player ${index}` }));
+  await assert.rejects(request("/games/active"));
+  assert.deepEqual(await request("/games/active", users[0].token), []);
   assert.equal(users[0].user.badge, "OWNER"); assert.equal(users[1].user.badge, "PIONEER"); assert.equal(users[2].user.badge, "PIONEER");
   const lobby = await request("/lobbies", users[0].token, { name: "Commander Night", format: "Commander", bracket: 3, privacy: "private", maxPlayers: 4, startingLife: 40, spectatorsAllowed: true, password: "pod", description: "test" });
   assert.equal(lobby.bracket, 3);
@@ -58,16 +88,14 @@ try {
   await request(`/games/${lobby.id}/actions`, users[1].token, { action: { type: "NEXT_PHASE" } });
   const turnEvents = await request(`/games/${lobby.id}/actions?after=3`, users[0].token);
   assert.equal(turnEvents.length, 11);
-  const honor = await request(`/games/${lobby.id}/honor`, users[1].token, { targetUserId: users[0].user.id });
-  assert.equal(honor.honor, 1);
-  await assert.rejects(request(`/games/${lobby.id}/honor`, users[1].token, { targetUserId: users[0].user.id }), /already awarded/);
-  const completed = await request(`/games/${lobby.id}/complete`, users[0].token, { winnerUserId: users[1].user.id });
-  assert.equal(completed.user.gamesPlayed, 1); assert.equal(completed.user.xp, 100);
+  await assert.rejects(request(`/games/${lobby.id}/honor`, users[1].token, { targetUserId: users[0].user.id }), /confirms the result/);
+  await assert.rejects(request(`/games/${lobby.id}/complete`, users[0].token, { winnerUserId: users[1].user.id }), /10 minutes/);
   const winner = await request(`/users/${users[1].user.username}`, users[0].token);
-  assert.equal(winner.gamesPlayed, 1); assert.equal(winner.gamesWon, 1); assert.equal(winner.xp, 350); assert.equal(winner.level, 2); assert.equal(winner.email, undefined);
+  assert.equal(winner.gamesPlayed, 0); assert.equal(winner.gamesWon, 0); assert.equal(winner.xp, 0); assert.equal(winner.level, 1); assert.equal(winner.email, undefined);
+  assert.deepEqual(winner.leagueRank, { tier: "Unranked", remainingGames: 3, nextTier: null, pointsToNext: null });
   await request("/register", "", { email: "fake@test.invalid", username: "fake", password: "playtest123", displayName: "Fake" });
   const leaderboard = await request("/leaderboard", users[0].token);
-  assert.equal(leaderboard[0].id, users[0].user.id);
+  assert.equal(leaderboard.length, 0);
   assert.ok(!leaderboard.some((entry) => entry.username === "fake")); assert.ok(leaderboard.every((entry) => entry.email === undefined));
   const setup = await request("/account/2fa/setup", users[0].token, { password: "playtest123" }); const code = totp(setup.secret);
   await request("/account/2fa/enable", users[0].token, { password: "playtest123", secret: setup.secret, code });
@@ -85,6 +113,366 @@ try {
   for (let index = 0; index < 22; index++) await request(`/games/${devLobby.id}/actions`, users[0].token, { action: { type: "NEXT_PHASE" } });
   const devTurnEvents = await request(`/games/${devLobby.id}/actions?after=0`, users[0].token);
   assert.equal(devTurnEvents.length, 22);
+  const duplicate = { clientActionId: "retry-draw", action: { type: "DRAW_CARD", playerId: users[0].user.id, count: 7 } };
+  const once = await request(`/games/${devLobby.id}/actions`, users[0].token, duplicate);
+  const twice = await request(`/games/${devLobby.id}/actions`, users[0].token, duplicate);
+  assert.equal(once.sequence, twice.sequence);
+  assert.equal((await request(`/games/${devLobby.id}/actions?after=22`, users[0].token)).length, 1);
+  const cube = await request("/cubes", users[0].token, { name: "Vintage Cube beta", size: 2 });
+  assert.equal(cube.players.length, 1); assert.equal(cube.seed, undefined); assert.equal(cube.stock, undefined);
+  await assert.rejects(request(`/cubes/${cube.id}`, users[1].token), /Join/);
+  await request(`/cubes/${cube.id}/actions`, users[1].token, { type: "join" });
+  await assert.rejects(request(`/cubes/${cube.id}/actions`, users[1].token, { type: "start" }), /Fill/);
+  await request(`/cubes/${cube.id}/actions`, users[0].token, { type: "start" });
+  for (let pick = 0; pick < 45; pick++) {
+    const picks = await Promise.all(users.slice(0, 2).map(async (user) => {
+      const view = await request(`/cubes/${cube.id}`, user.token);
+      assert.equal(view.players.find((p) => p.id !== user.user.id).pool, undefined);
+      assert.equal(view.packs, undefined);
+      return { token: user.token, action: { type: "pick", round: view.round, pick: view.pick, card: view.pack[0] } };
+    }));
+    await Promise.all(picks.map(({token, action}) => request(`/cubes/${cube.id}/actions`, token, action)));
+  }
+  let cubeView = await request(`/cubes/${cube.id}`, users[0].token);
+  assert.equal(cubeView.phase, "building"); assert.equal(cubeView.me.pool.length, 45);
+  await assert.rejects(request(`/cubes/${cube.id}/actions`, users[0].token, { type: "deck", cards: Array(40).fill("Black Lotus") }), /did not draft/);
+  await Promise.all(users.slice(0, 2).map((user, i) => request(`/cubes/${cube.id}/actions`, user.token, { type: "deck", cards: Array(40).fill(i === 0 ? "Island" : "Forest") })));
+  cubeView = await request(`/cubes/${cube.id}`, users[0].token);
+  const cubeMatch = cubeView.matches[0];
+  assert.equal(cubeView.phase, "playing"); assert.equal(cubeMatch.players.length, 2);
+  const entryPath = `/cubes/${cube.id}/matches/${cubeMatch.id}`;
+  await assert.rejects(request(entryPath, users[2].token, {}), /not available/);
+  const entries = await Promise.all(users.slice(0, 2).map((p) => request(entryPath, p.token, {})));
+  assert.deepEqual(entries, users.slice(0, 2).map(() => ({ gameId: cubeMatch.id, engine: cube.engine })));
+  const cubeLobby = await request(`/lobbies/${cubeMatch.id}`, users[0].token);
+  assert.equal(cubeLobby.players.length, 2); assert.equal(cubeLobby.startingLife, 20);
+  const forgePath = `/games/${cubeMatch.id}/forge`;
+  if (forgeChecks) {
+    assert.equal(cube.engine, "forge");
+    assert.equal(cubeMatch.decks, undefined);
+    assert.ok(cubeLobby.players.every((p) => !Object.hasOwn(p, "cards")));
+    assert.equal(cubeLobby.gameSeed, undefined);
+    await assert.rejects(request(`/lobbies/${cubeMatch.id}`, users[2].token), /not in this game/);
+    await assert.rejects(request(`/lobbies/${cubeMatch.id}/actions`, users[0].token, { action: "deck", deck }), /bracket/);
+    await assert.rejects(request(forgePath, users[2].token), /not in this game/);
+    await assert.rejects(request(forgePath, users[0].token, { type: "start" }), /from the Cube bracket/);
+    await assert.rejects(request(`/games/${cubeMatch.id}/actions`, users[0].token, { action: { type: "DRAW_CARD", playerId: users[0].user.id } }), /not tabletop/);
+    await assert.rejects(request(`/games/${cubeMatch.id}/complete`, users[0].token, { winnerUserId: users[0].user.id }), /Forge records/);
+    await assert.rejects(request(`/cubes/${cube.id}/actions`, users[0].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id }), /Manual voting is disabled/);
+    async function waitForForge(olderPrompt = 0) {
+      const deadline = Date.now() + 65_000;
+      while (Date.now() < deadline) {
+        const state = await request(forgePath, users[0].token);
+        if (state.status === "error") throw new Error(state.message);
+        if (state.status === "finished" || state.prompt > olderPrompt) return state;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      throw new Error("Timed out waiting for the Forge preview.");
+    }
+    const start = await waitForForge();
+    assert.equal(start.type, "startChoice");
+    assert.equal(start.hand.length, 0);
+    const chooser = users.slice(0, 2).find((p) => p.user.id === start.seat);
+    const otherStarter = users.slice(0, 2).find((p) => p !== chooser);
+    const deniedStart = await request(forgePath, otherStarter.token);
+    assert.deepEqual(deniedStart.choices, []);
+    await assert.rejects(request(forgePath, otherStarter.token, { type: "decision", prompt: start.prompt, action: "startPlay" }), /Wait for your decision/);
+    await request(forgePath, chooser.token, { type: "decision", prompt: start.prompt, action: "startDraw" });
+    const firstPrompt = await waitForForge(start.prompt);
+    const otherView = await request(forgePath, users[1].token);
+    assert.equal(firstPrompt.type, "openingHand");
+    assert.equal(firstPrompt.hand.length, 7); assert.ok(firstPrompt.hand.every((card) => card.name === "Island"));
+    assert.equal(otherView.hand.length, 7); assert.ok(otherView.hand.every((card) => card.name === "Forest"));
+    assert.equal(firstPrompt.hands, undefined); assert.equal(otherView.hands, undefined);
+    assert.ok(firstPrompt.players.every((seat) => !Object.hasOwn(seat, "hand")));
+    const acting = users.find((p) => p.user.id === firstPrompt.seat);
+    const waiting = users.slice(0, 2).find((p) => p !== acting);
+    assert.equal((acting === users[0] ? otherView : firstPrompt).choices.length, 0);
+    await assert.rejects(request(forgePath, waiting.token, { type: "decision", prompt: firstPrompt.prompt, action: "keep" }), /Wait for your decision/);
+    await assert.rejects(request(forgePath, acting.token, { type: "decision", prompt: firstPrompt.prompt + 1, action: "keep" }), /no longer open/);
+    await request(forgePath, acting.token, { type: "decision", prompt: firstPrompt.prompt, action: "keep" });
+    const secondPrompt = await waitForForge(firstPrompt.prompt);
+    assert.notEqual(secondPrompt.seat, firstPrompt.seat);
+    await request(forgePath, waiting.token, { type: "decision", prompt: secondPrompt.prompt, action: "keep" });
+    let priority = await waitForForge(secondPrompt.prompt);
+    assert.equal(priority.type, "priority");
+    assert.equal(priority.activeSeat, otherStarter.user.id);
+    const losing = users.find((p) => p.user.id === priority.seat);
+    const winning = users.slice(0, 2).find((p) => p !== losing);
+    await request(forgePath, losing.token, { type: "decision", prompt: priority.prompt, action: "concede" });
+    for (let i = 0; i < 5 && priority.status !== "finished"; i++) {
+      priority = await waitForForge(priority.prompt);
+      if (priority.status === "playing") {
+        const passer = users.find((p) => p.user.id === priority.seat);
+        await request(forgePath, passer.token, { type: "decision", prompt: priority.prompt, action: "pass" });
+      }
+    }
+    assert.equal(priority.status, "finished");
+    assert.equal(priority.winner, winning.user.id);
+    const saved = JSON.parse(readFileSync(join(data, "novatable.json"), "utf8"));
+    assert.equal(saved.games[cubeMatch.id].forgeResult.winner, winning.user.id);
+    assert.equal(saved.games[cubeMatch.id].forgePreviewResult, undefined);
+    assert.equal(saved.cubes[cube.id].championId, winning.user.id);
+    assert.equal((await request("/me", winning.token)).user.leaguePoints ?? 0, 0);
+    const finishedCube = await request(`/cubes/${cube.id}`, winning.token);
+    assert.equal(finishedCube.phase, "finished");
+    assert.equal(finishedCube.championId, winning.user.id);
+    assert.deepEqual(finishedCube.matches[0].votes, {});
+    await assert.rejects(request(entryPath, winning.token, {}), /not available/);
+    console.log("Forge API: draft → Forge duel → engine-certified champion; private decks and no manual result path.");
+  } else {
+    assert.equal(cube.engine, "tabletop");
+    await assert.rejects(request(forgePath, users[0].token), /preview is disabled/);
+    const activityBefore = (await request(`/cubes/${cube.id}`, users[0].token)).lastActivityAt;
+    await advanceClock(60_000);
+    await request(`/games/${cubeMatch.id}/actions`, users[0].token, { action: { type: "DRAW_CARD", playerId: users[0].user.id, count: 7 } });
+    assert((await request(`/cubes/${cube.id}`, users[0].token)).lastActivityAt >= activityBefore + 60_000);
+    assert.equal((await request(`/games/${cubeMatch.id}/actions?after=0`, users[1].token)).length, 1);
+    await assert.rejects(request(`/games/${cubeMatch.id}/actions`, users[0].token, { expectedSequence: 0, action: { type: "NEXT_PHASE" } }), /table changed/);
+    assert.equal((await request(`/games/${cubeMatch.id}/actions?after=0`, users[1].token)).length, 1);
+    await assert.rejects(request(`/games/${cubeMatch.id}/actions`, users[0].token, { action: { type: "PASS_PRIORITY", playerId: users[1].user.id, itemId: 1 } }), /own priority/);
+    await request(`/cubes/${cube.id}/actions`, users[0].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id });
+    assert.equal((await request(`/cubes/${cube.id}`, users[0].token)).phase, "playing");
+    await request(`/cubes/${cube.id}/actions`, users[1].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id });
+    const finishedCube = await request(`/cubes/${cube.id}`, users[0].token);
+    assert.equal(finishedCube.phase, "finished"); assert.equal(finishedCube.championId, users[0].user.id);
+    await assert.rejects(request(`/games/${cubeMatch.id}/actions`, users[0].token, { action: { type: "DRAW_CARD", playerId: users[0].user.id, count: 1 } }), /ended/);
+  }
+  if (forgeChecks) {
+    const entrants = [...users];
+    for (let i = 4; i < 8; i++) entrants.push(await request("/register", "", {
+      email: `draft${i}@example.com`, username: `draft${i}`, password: "playtest123", displayName: `Drafter ${i}`
+    }));
+    const { id } = await request("/cubes", entrants[0].token, { name: "Eight-player Forge Cube", size: 8 });
+    const path = `/cubes/${id}`;
+    const view = (entrant = entrants[0]) => request(path, entrant.token);
+    const apply = (entrant, action) => request(`${path}/actions`, entrant.token, action);
+    const byId = Object.fromEntries(entrants.map((entrant) => [entrant.user.id, entrant]));
+    await Promise.all(entrants.slice(1).map((entrant) => apply(entrant, { type: "join" })));
+    await apply(entrants[0], { type: "start" });
+    for (let i = 0; i < 45; i++) {
+      const packs = await Promise.all(entrants.map(view));
+      await Promise.all(entrants.map((entrant, index) => {
+        const { round, pick, pack } = packs[index];
+        return apply(entrant, { type: "pick", round, pick, card: pack[0] });
+      }));
+    }
+    await Promise.all(entrants.map(async (entrant) => {
+      const { me } = await view(entrant);
+      assert.equal(me.pool.length, 45);
+      await apply(entrant, { type: "deck", cards: [me.pool[0], ...Array(39).fill("Island")] });
+    }));
+    let previousWinners = [];
+    for (const [index, expectedTables] of [4, 2, 1].entries()) {
+      const matches = (await view()).matches.filter((match) => !match.winnerId);
+      assert.equal(matches.length, expectedTables);
+      const round = matches[0].round;
+      assert.ok(matches.every((match) => match.round === round));
+      if (index) assert.ok(matches.every((match) => match.players.every((player) => previousWinners.includes(player))));
+      const tables = await Promise.all(matches.map(async (match) => {
+        const entry = await request(`${path}/matches/${match.id}`, byId[match.players[0]].token, {});
+        assert.deepEqual(entry, { gameId: match.id, engine: "forge" });
+        return { match, table: `/games/${entry.gameId}/forge` };
+      }));
+      const winners = await Promise.all(tables.map(async ({ match, table }) => {
+        const [winner, loser] = match.players.map((player) => byId[player]);
+        const deadline = Date.now() + 95_000;
+        let prompt = 0, played = false;
+        while (Date.now() < deadline) {
+          const state = await request(table, winner.token);
+          if (state.status === "error") throw new Error(state.message);
+          if (state.status === "finished") {
+            assert.ok(played);
+            assert.equal(state.winner, winner.user.id);
+            return state.winner;
+          }
+          if (state.status !== "playing" || state.prompt <= prompt) {
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            continue;
+          }
+          const actor = byId[state.seat];
+          assert.ok(actor === winner || actor === loser);
+          const decision = actor === winner ? state : await request(table, actor.token);
+          assert.equal(state.hands, undefined);
+          let action;
+          if (state.type === "startChoice") action = "startPlay";
+          else if (state.type === "openingHand") {
+            assert.equal(decision.hand.length, 7);
+            assert.ok(state.players.every((seat) => seat.life === 20));
+            action = "keep";
+          } else {
+            assert.equal(state.type, "priority");
+            played ||= state.players.some((seat) => seat.battlefield.some(({ name }) => name === "Island"));
+            action = !played && decision.choices.find((choice) => choice.startsWith("land:")) || (played && actor === loser ? "concede" : "pass");
+          }
+          prompt = state.prompt;
+          await request(table, actor.token, { type: "decision", prompt, action });
+        }
+        throw new Error(`Forge did not finish ${match.id}.`);
+      }));
+      previousWinners = winners;
+      console.log(`Forge Cube API: ${expectedTables} parallel table(s) settled in round ${round}.`);
+    }
+    const finished = await view();
+    assert.equal(finished.phase, "finished");
+    assert.deepEqual(previousWinners, [finished.championId]);
+    assert.equal(finished.matches.filter((match) => match.winnerId).length, 7);
+    assert.equal((await request("/me", byId[finished.championId].token)).user.leaguePoints ?? 0, 0);
+  }
+  if (forgeChecks) for (const earnedGames of [0, 1, 2, 3]) {
+    const qualifies = earnedGames > 0;
+    const commanderLobby = await request("/lobbies", users[0].token, { name: "Forge Commander", format: "Commander", engine: "forge", maxPlayers: 4, startingLife: 40 });
+    const roomPath = `/lobbies/${commanderLobby.id}/actions`;
+    const gamePath = `/games/${commanderLobby.id}`;
+    for (const player of users.slice(1)) await request(roomPath, player.token, { action: "join" });
+    for (const player of users) {
+      await request(roomPath, player.token, { action: "deck", deck: { ...deck, cards: [{ name: "Wastes", quantity: 99 }] } });
+      await request(roomPath, player.token, { action: "ready", ready: true });
+    }
+    if (earnedGames === 0) {
+      const rejected = users[3], unknown = "Undefined Test Spell";
+      await request(roomPath, rejected.token, { action: "deck", deck: { ...deck, cards: [{ name: "Wastes", quantity: 98 }, { name: unknown, quantity: 1 }] } });
+      await request(roomPath, rejected.token, { action: "ready", ready: true });
+      await assert.rejects(request(roomPath, users[0].token, { action: "start" }), (error) => {
+        assert.match(error.message, /Forge rejected Player 3/);
+        assert.ok(!error.message.includes(unknown), "Host must not discover a private card in another player's deck");
+        return true;
+      });
+      const room = await request(`/lobbies/${commanderLobby.id}`, users[0].token);
+      assert.equal(room.status, "waiting");
+      assert.deepEqual(room.players.map((seat) => seat.ready), [true, true, true, false]);
+      assert.ok(room.players.every((seat) => seat.deckIssue === undefined && seat.cards === undefined));
+      const ownRoom = await request(`/lobbies/${commanderLobby.id}`, rejected.token);
+      assert.match(ownRoom.players[3].deckIssue, /Undefined Test Spell/);
+      assert.equal(ownRoom.players[3].deckId, deck.id);
+      assert.equal(JSON.parse(readFileSync(join(data, "novatable.json"), "utf8")).games[commanderLobby.id], undefined);
+      await assert.rejects(request(roomPath, rejected.token, { action: "ready", ready: true }), /Undefined Test Spell/);
+      await request(roomPath, rejected.token, { action: "deck", deck: { ...deck, cards: [{ name: "Wastes", quantity: 99 }] } });
+      await request(roomPath, rejected.token, { action: "ready", ready: true });
+      console.log("Forge Commander API: a rejected private deck leaves the same lobby open; only its owner sees the invalid card and can correct it.");
+    }
+    await assert.rejects(request(roomPath, users[1].token, { action: "start" }), /host/);
+    const startedForge = await request(roomPath, users[0].token, { action: "start" });
+    assert.equal(startedForge.engine, "forge");
+    assert.equal(startedForge.leagueEligible, true);
+    assert.equal(startedForge.gameSeed, undefined);
+    assert.ok(startedForge.players.every((seat) => seat.cards === undefined));
+    if (earnedGames === 0) {
+      const outsider = await request("/register", "", { email: "visitor@example.com", username: "visitor", password: "playtest123", displayName: "Visitor" });
+      assert.deepEqual(await request("/games/active", outsider.token), []);
+      await assert.rejects(request(`${gamePath}/forge`, outsider.token), /not in this game/);
+      const joined = await request("/login", "", { identity: users[3].user.username, password: "playtest123" });
+      const active = await request("/games/active", joined.token);
+      assert.deepEqual(active.map(({ id }) => id), [commanderLobby.id]);
+      assert.equal(active[0].gameSeed, undefined);
+      assert.ok(active[0].players.every((player) => !Object.hasOwn(player, "cards")));
+      assert.deepEqual(active[0].messages, []);
+      assert.ok(["starting", "playing"].includes((await request(`${gamePath}/forge`, joined.token)).status));
+      console.log("Forge Commander API: a fresh login sees the same active table without exposing it or its decks to outsiders.");
+    }
+    await assert.rejects(request(`${gamePath}/complete`, users[0].token, { winnerUserId: users[0].user.id }), /Forge records/);
+    await assert.rejects(request(`${gamePath}/actions`, users[0].token, { action: { type: "DRAW_CARD", playerId: users[0].user.id } }), /not tabletop/);
+    const deadline = Date.now() + 125_000;
+    const plays = Object.fromEntries(users.map(({ user }) => [user.id, 0]));
+    let last = 0, clockAdvanced = 0, finished;
+    while (Date.now() < deadline) {
+      const state = await request(`${gamePath}/forge`, users[0].token);
+      if (state.status === "error") throw new Error(state.message);
+      if (state.status === "finished") { finished = state; break; }
+      if (state.status !== "playing" || state.prompt <= last) { await new Promise((resolve) => setTimeout(resolve, 10)); continue; }
+      assert.ok(state.players.every((seat) => seat.life === 40));
+      const actor = users.find(({ user }) => user.id === state.seat);
+      const current = actor === users[0] ? state : await request(`${gamePath}/forge`, actor.token);
+      let action;
+      if (state.type === "startChoice") action = current.choices.find((choice) => current.labels[choice] === "Play first");
+      else if (state.type === "openingHand") action = "keep";
+      else if (state.type === "attackers" || state.type === "blockers") action = "confirmCombat";
+      else {
+        assert.equal(state.type, "priority");
+        if (qualifies && clockAdvanced < 3) { await advanceClock(201_000); clockAdvanced++; }
+        const ready = qualifies ? Object.values(plays).every((count) => count >= 5) : Object.values(plays).some(Boolean);
+        const land = !ready && plays[state.seat] < 5 && current.choices.find((choice) => choice.startsWith("land:"));
+        if (land) { action = land; plays[state.seat]++; }
+        else action = ready && actor !== users[0] ? "concede" : "pass";
+      }
+      last = state.prompt;
+      await request(`${gamePath}/forge`, actor.token, { type: "decision", prompt: last, action });
+    }
+    assert.equal(finished?.winner, users[0].user.id);
+    assert.deepEqual(await request("/games/active", users[3].token), []);
+    const stored = JSON.parse(readFileSync(join(data, "novatable.json"), "utf8")).games[commanderLobby.id];
+    assert.equal(stored.forgeResult.winner, finished.winner);
+    assert.deepEqual(stored.forgeActivity.plays, Object.fromEntries(Object.entries(plays).filter(([, count]) => count)));
+    if (qualifies) {
+      assert.deepEqual(finished.league, { points: 10, winBonus: 20 });
+      for (const [index, { token }] of users.entries()) {
+        const { user } = await request("/me", token);
+        const points = earnedGames * (index === 0 ? 30 : 10);
+        assert.equal(user.leaguePoints, points);
+        assert.equal(user.xp, earnedGames * (index === 0 ? 350 : 100));
+        assert.equal(user.leagueRank.remainingGames, 3 - earnedGames);
+        assert.equal(user.leagueRank.tier, earnedGames === 3 ? "Bronze" : "Unranked");
+        const receipt = await request(`${gamePath}/forge`, token);
+        assert.deepEqual(receipt.leagueProgress, { points, rank: user.leagueRank });
+        assert.deepEqual(stored.forgeResult, { winner: receipt.winner, finishedAt: receipt.finishedAt, league: receipt.league });
+      }
+      const leaderboard = await request("/leaderboard", users[1].token);
+      if (earnedGames === 3) {
+        assert.equal(leaderboard.length, 4);
+        assert.equal(leaderboard[0].id, users[0].user.id);
+        assert.deepEqual(leaderboard.map((user) => user.leaguePosition), [1, 2, 3, 4]);
+        assert.deepEqual(leaderboard.map((user) => user.leaguePoints), [90, 30, 30, 30]);
+        assert.ok(leaderboard.every((user) => user.leagueRank.tier === "Bronze" && user.email === undefined));
+        const profile = await request(`/users/${users[0].user.username}`, users[1].token);
+        assert.equal(profile.leagueRank.tier, "Bronze");
+        assert.equal(profile.email, undefined);
+      } else assert.deepEqual(leaderboard, []);
+      assert.deepEqual(await request(`${gamePath}/forge`, users[0].token), finished);
+      assert.equal((await request("/me", users[0].token)).user.leaguePoints, earnedGames * 30);
+      console.log(`Forge Commander API: eligible game ${earnedGames}/3 awarded 30/10 once; receipts and standings match the recorded rank.`);
+    } else {
+      assert.match(finished.league.reason, /ten minutes/);
+      assert.equal(finished.leagueProgress, undefined);
+      assert.equal((await request("/me", users[0].token)).user.leaguePoints ?? 0, 0);
+      console.log("Forge Commander API: four real seats, legal decks, real play counted, early concession does not award league points.");
+    }
+  }
+  const host = users[0], guest = users[1];
+  const waiting = await request("/lobbies", host.token, { name: "Idle public table", format: "Commander", privacy: "public", maxPlayers: 4 });
+  await request(`/lobbies/${waiting.id}/actions`, guest.token, { action: "join" });
+  const botTable = await request("/lobbies", host.token, { name: "Idle bot table", format: "Commander", maxPlayers: 4 });
+  const botLobby = `/lobbies/${botTable.id}/actions`, botGame = `/games/${botTable.id}/actions`;
+  for (let i = 0; i < 3; i++) await request(botLobby, host.token, { action: "add-bot" });
+  await request(botLobby, host.token, { action: "deck", deck });
+  await request(botLobby, host.token, { action: "ready", ready: true });
+  await request(botLobby, host.token, { action: "start" });
+  const cubeIdle = await request("/cubes", host.token, { name: "Idle Cube", size: 2 });
+  await request(`/cubes/${cubeIdle.id}/actions`, host.token, { type: "add-dev" });
+  await request(`/cubes/${cubeIdle.id}/actions`, host.token, { type: "start" });
+  await advanceClock(294_000);
+  assert((await request("/lobbies", guest.token)).some(({ id }) => id === waiting.id));
+  assert.deepEqual(await request(botGame, host.token), []);
+  assert.equal((await request(`/cubes/${cubeIdle.id}`, host.token)).phase, "drafting");
+  await assert.rejects(request(`/lobbies/${waiting.id}/actions`, guest.token, { action: "settings", patch: { name: "Not allowed" } }), /host/);
+  const move = { action: { type: "NEXT_PHASE" }, clientActionId: "one-real-move" };
+  await request(botGame, host.token, move);
+  await advanceClock(6_100);
+  assert(!(await request("/lobbies", guest.token)).some(({ id }) => id === waiting.id));
+  const closed = await fetch(`${base}/lobbies/${waiting.id}`, { headers: { Authorization: `Bearer ${host.token}` } });
+  assert.equal(closed.status, 410);
+  assert.equal((await closed.json()).code, "TABLE_CLOSED");
+  assert(!(await request("/cubes", host.token)).some(({ id }) => id === cubeIdle.id));
+  await assert.rejects(request(`/cubes/${cubeIdle.id}/actions`, host.token, { type: "join" }), /5 minutes/);
+  await advanceClock(287_000);
+  assert.equal((await request(botGame, host.token)).length, 1);
+  await request(botGame, host.token, move); // A retry is not new player activity.
+  await advanceClock(7_100);
+  await new Promise((resolve) => setTimeout(resolve, 1200)); // Idle cleanup runs without a client request.
+  const persisted = JSON.parse(readFileSync(join(data, "novatable.json"), "utf8"));
+  assert(!persisted.games[botTable.id] && !persisted.lobbies.some(({ id }) => id === botTable.id));
+  await assert.rejects(request(botGame, host.token), /5 minutes/);
+  assert(Object.values(persisted.games).some((game) => game.completedAt), "Confirmed results must survive cleanup");
+  console.log("NovaTable idle expiry: public + bot tables, Cube drafts, reads/retries do not extend, confirmed results survive.");
   console.log("NovaTable server multiplayer flow passed");
 } finally {
   process.kill();

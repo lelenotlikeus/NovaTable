@@ -1,5 +1,12 @@
 export type Presence = "online" | "offline" | "in-game";
 export type InterfaceTheme = "dark" | "light";
+export type LeagueTier = "Unranked" | "Bronze" | "Silver" | "Gold" | "Platinum" | "Diamond";
+export interface LeagueRank {
+  tier: LeagueTier;
+  remainingGames: number;
+  nextTier: LeagueTier | null;
+  pointsToNext: number | null;
+}
 export type LobbyFormat =
   | "Commander"
   | "Standard"
@@ -20,6 +27,11 @@ export interface UserProfile {
   bio?: string;
   theme?: InterfaceTheme;
   honor?: number;
+  verifiedGames?: number;
+  verifiedWins?: number;
+  leaguePoints?: number;
+  leagueRank?: LeagueRank;
+  leaguePosition?: number;
   xp?: number;
   level?: number;
   gamesPlayed?: number;
@@ -52,6 +64,7 @@ export interface Deck {
 }
 
 export interface LobbyPlayer {
+  deckIssue?: string;
   id: string;
   userId: string;
   username: string;
@@ -106,11 +119,15 @@ export interface Lobby {
   description: string;
   bracket: 1 | 2 | 3 | 4 | 5;
   gameSeed?: number;
+  engine?: "forge" | "tabletop";
+  leagueEligible?: boolean;
+  interrupted?: boolean;
   tags: string[];
   status: "waiting" | "in-game";
   players: LobbyPlayer[];
   messages: LobbyMessage[];
   createdAt: number;
+  lastActivityAt?: number;
 }
 
 export interface Friendship {

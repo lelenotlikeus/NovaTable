@@ -30,6 +30,19 @@ The design principles are:
 - Replay studio: seekable event timeline, annotations, shareable moments
 - Settings: profile, appearance, shortcuts, storage, accessibility
 
+### The Astral Table
+
+The in-app Home, startup, login and profile use the original NovaTable
+illustration [`public/astral-table.webp`](../public/astral-table.webp). It was
+created with the built-in ImageGen tool, then encoded as WebP for the client.
+
+<details>
+<summary>Key art generation prompt</summary>
+
+Use case: stylized-concept. One landscape key art background for a premium online fantasy card-game client. A monumental cracked obsidian eclipse ring suspended above a circular stone tabletop on a ruined highland observatory, thin antique gold inlays and a small mint light shining from the center, atmospheric slopes in the distance. Fine etched flecks, tactile stone, restrained emerald aurora, deep nearly black evergreen shadows, bone highlights and antique gold, high contrast painterly matte illustration, cinematic scale and convincing perspective. Landscape 16:9, portal is on the right third around x=68%, y=47%, sufficiently large for center/right crops; leave the left third and bottom darker, calm and mostly free of visual detail for real UI text. Elegant mysterious game key art. No typography, no logos, no watermark, no card images or interface, no characters, no extra floating rings.
+
+</details>
+
 ## First milestone
 
 The first milestone is a complete four-player Commander flow backed by

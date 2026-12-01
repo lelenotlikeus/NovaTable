@@ -82,6 +82,11 @@ export interface CommanderArrow {
 }
 
 export interface CommanderGameState {
+  resolutionStack: ResolutionItem[];
+  priorityPlayerId: string | null;
+  priorityPasses: number;
+  nextResolutionId: number;
+  assistanceEnabled: boolean;
   localPlayerId: string;
   playerOrder: string[];
   activePlayerId: string;
@@ -95,7 +100,21 @@ export interface CommanderGameState {
   nextLogId: number;
 }
 
+export interface ResolutionItem {
+  id: number;
+  sourceId: string;
+  cardName: string;
+  controllerId: string;
+  label: string;
+  kind: "spell" | "trigger";
+  automatic: boolean;
+}
+
 export type CommanderGameAction =
+  | { type: "QUEUE_MANUAL_TRIGGER"; cardId: string; label: string }
+  | { type: "PASS_PRIORITY"; playerId: string; itemId: number }
+  | { type: "COUNTER_STACK_ITEM"; playerId: string; itemId: number }
+  | { type: "SET_ASSISTANCE"; enabled: boolean }
   | { type: "DRAW_CARD"; playerId: string; count?: number }
   | { type: "MOVE_CARD"; cardId: string; zone: CommanderZone; placement?: "top" | "bottom"; x?: number; y?: number; zIndex?: number; manaCost?: string }
   | { type: "MOVE_ZONE_CARDS"; playerId: string; from: CommanderZone; zone: CommanderZone; placement?: "top" | "bottom" }
@@ -107,7 +126,7 @@ export type CommanderGameAction =
   | { type: "CHANGE_COMMANDER_TAX"; playerId: string; delta: number }
   | { type: "CHANGE_COMMANDER_DAMAGE"; playerId: string; sourcePlayerId: string; delta: number }
   | { type: "CHANGE_MANA"; playerId: string; color: ManaColor; delta: number }
-  | { type: "CREATE_TOKEN"; playerId: string; name?: string; count?: number; power?: number | null; toughness?: number | null; counters?: number }
+  | { type: "CREATE_TOKEN"; playerId: string; idPrefix?: string; name?: string; count?: number; power?: number | null; toughness?: number | null; counters?: number }
   | { type: "ADD_COUNTER"; cardId: string; delta: number }
   | { type: "MODIFY_POWER_TOUGHNESS"; cardId: string; power: number; toughness: number }
   | { type: "SET_POWER_TOUGHNESS"; cardId: string; powerModifier: number; toughnessModifier: number }
@@ -117,7 +136,7 @@ export type CommanderGameAction =
   | { type: "TOGGLE_TRANSFORM"; cardId: string }
   | { type: "CHANGE_CONTROLLER"; cardId: string; playerId: string }
   | { type: "SET_CARD_ARTWORK"; cardId: string; artworkUrl: string | null; backArtworkUrl?: string | null }
-  | { type: "CLONE_CARD"; cardId: string }
+  | { type: "CLONE_CARD"; cardId: string; copyId?: string }
   | { type: "ATTACH_CARD"; cardId: string; targetCardId: string | null }
   | { type: "SET_ANNOTATION"; cardId: string; annotation: string }
   | { type: "ROLL_DIE"; playerId: string; sides: number; result: number }

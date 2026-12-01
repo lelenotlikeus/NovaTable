@@ -1,14 +1,17 @@
 import {
   type CSSProperties,
+  type ComponentProps,
   type MouseEvent,
   type PointerEvent,
   useEffect,
-  useReducer,
   useRef,
   useState
 } from "react";
+import { TABLE_CLOSED_MESSAGE, TableClosedError } from "../../../shared/table-idle.mjs";
+import { touchLocalCube } from "../../infrastructure/cube";
+import { findLobbyById, touchLocalLobby } from "../../infrastructure/localPlatform";
 import {
-  Archive, ChevronRight, CircleDot, CopyPlus, Eye, Hand, Layers3,
+  Archive, ArrowLeft, ChevronRight, CircleDot, CopyPlus, Eye, Hand, Layers3,
   Minus, Plus, RotateCcw, Shuffle, Skull, Sparkles, X, Dices, Coins, Send
 } from "lucide-react";
 import {
@@ -32,6 +35,9 @@ import { CardArtworkPicker, useCardRecord } from "../cards/CardArtwork";
 import { FullscreenButton } from "../shell/FullscreenButton";
 import type { UserProfile } from "../../domain/platform/types";
 import { completeGame, gameActions, remoteApiEnabled, sendGameAction, submitHonor } from "../../infrastructure/remoteLobby";
+import { reconcileGame, type PendingAction } from "../../domain/commander/sync";
+import { assistedCard } from "../../domain/commander/resolver";
+import { ForgeTable, readForge } from "./ForgeTable";
 
 interface CardDrag {
   cardId: string;
@@ -70,26 +76,60 @@ function battlefieldPlacement(card: CommanderCardState, battlefield: CommanderCa
   return [clamp((target.battlefieldX ?? 50) + 5 + Math.max(0, index) * 3, 8, 92), clamp((target.battlefieldY ?? 50) + 7 + Math.max(0, index) * 3, 8, 92), target.zIndex * 10 + 9 - Math.max(0, index)];
 }
 
-export function CommanderBoard({
+export function CommanderBoard(props: Omit<ComponentProps<typeof TabletopBoard>, "onForge">) {
+  const { gameId, players, lobbyName } = props;
+  const [forgeAvailable, setForgeAvailable] = useState(false);
+  const [forgeOpen, setForgeOpen] = useState(false);
+  useEffect(() => {
+    if (!gameId || !remoteApiEnabled) return;
+    let active = true;
+    void readForge(gameId).then(() => { if (active) setForgeAvailable(true); }).catch(() => {});
+    return () => { active = false; };
+  }, [gameId]);
+  return forgeOpen && gameId
+    ? <ForgeTable gameId={gameId} players={players} lobbyName={lobbyName} onBack={() => setForgeOpen(false)} />
+    : <TabletopBoard {...props} onForge={forgeAvailable ? () => setForgeOpen(true) : undefined} />;
+}
+
+function TabletopBoard({
   players,
   startingLife,
-  lobbyName,
   gameId,
+  cubeId,
   seed,
-  onLeave
+  onLeave,
+  onForge
 }: {
   players: GameSetupPlayer[];
   startingLife: number;
   lobbyName: string;
   gameId?: string;
+  cubeId?: string;
   seed?: number;
   onLeave: (updatedUser?: UserProfile) => void;
+  onForge?: () => void;
 }) {
-  const [state, dispatch] = useReducer(
-    commanderGameReducer,
-    undefined,
-    () => createCommanderGame(players, startingLife, seed)
-  );
+  const localSaveKey = !remoteApiEnabled && players.length === 2 && gameId ? `novatable.cube.game.${gameId}.${players.find((p) => p.local)?.id}` : null;
+  const [state, setState] = useState(() => {
+    const fresh = createCommanderGame(players, startingLife, seed);
+    if (localSaveKey) try {
+      const saved = JSON.parse(localStorage.getItem(localSaveKey) || "null") as CommanderGameState | null;
+      if (saved?.playerOrder.join() === fresh.playerOrder.join() && saved.localPlayerId === fresh.localPlayerId && saved.cards && saved.resolutionStack) return saved;
+    } catch { /* Ignore an incomplete local save, never replace online history. */ }
+    return fresh;
+  });
+  useEffect(() => {
+    if (localSaveKey) try { localStorage.setItem(localSaveKey, JSON.stringify(state)); }
+    catch { setSyncError("Local game could not be saved. Keep this table open until the match ends."); }
+  }, [state, localSaveKey]);
+  const confirmedState = useRef(state);
+  const pendingActions = useRef<PendingAction[]>([]);
+  const sendQueue = useRef(Promise.resolve());
+  const mounted = useRef(true);
+  const [connection, setConnection] = useState(gameId && remoteApiEnabled ? "syncing" : "local");
+  const [syncError, setSyncError] = useState("");
+  const [closed, setClosed] = useState(false);
+  function dispatch(value: CommanderGameAction) { setState((current) => commanderGameReducer(current, value)); }
   const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [pinnedCardId, setPinnedCardId] = useState<string | null>(null);
   const [cardMenu, setCardMenu] = useState<CardMenuState | null>(null);
@@ -103,6 +143,9 @@ export function CommanderBoard({
   const [chatMessage, setChatMessage] = useState("");
   const [honorOpen, setHonorOpen] = useState(false);
   const [winnerId, setWinnerId] = useState<string | null>(null);
+  const [resultStatus, setResultStatus] = useState("");
+  const [resultConfirmed, setResultConfirmed] = useState(false);
+  const [resultBusy, setResultBusy] = useState(false);
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
   const [selectionDraft, setSelectionDraft] = useState<SelectionDraft | null>(null);
   const battlefieldRef = useRef<HTMLDivElement>(null);
@@ -112,12 +155,11 @@ export function CommanderBoard({
   const suppressClickUntil = useRef(0);
   const suppressContextUntil = useRef(0);
   const gameSequence = useRef(0);
-  const optimisticActions = useRef(new Set<string>());
   const localId = state.localPlayerId;
   const opponents = state.playerOrder.filter((id) => id !== localId);
   const nextPlayerId = state.playerOrder[(state.playerOrder.indexOf(state.activePlayerId) + 1) % state.playerOrder.length];
   const devTurnHandoff = state.activePlayerId.startsWith("bot-") || nextPlayerId.startsWith("bot-");
-  const canAdvancePhase = state.phase !== "end" || nextPlayerId === localId || devTurnHandoff;
+  const canAdvancePhase = !state.resolutionStack.length && (state.phase !== "end" || nextPlayerId === localId || devTurnHandoff);
   const localLibrary = cardsInZone(state, localId, "library");
   const localHand = cardsInZone(state, localId, "hand");
   const localBattlefield = cardsInZone(state, localId, "battlefield");
@@ -126,15 +168,24 @@ export function CommanderBoard({
   const localExile = cardsInZone(state, localId, "exile");
   const stackCards = Object.values(state.cards).filter((card) => card.zone === "stack").sort((a, b) => a.order - b.order);
   const localCommander = state.cards[state.players[localId].commanderCardId];
+  const nextStackItem = state.resolutionStack.at(-1);
+  const canPassPriority = Boolean(nextStackItem && state.priorityPlayerId && (!gameId || !remoteApiEnabled || state.priorityPlayerId === localId));
+  const canDrawOpeningHand = state.turn === 1 && localHand.length === 0 && localLibrary.length === Object.values(state.cards).filter((card) => card.ownerId === localId && card.id !== localCommander?.id).length && localLibrary.length >= 7;
   const previewCardId = hoveredCardId ?? pinnedCardId;
   const previewCard = previewCardId ? state.cards[previewCardId] ?? null : null;
 
   async function finishGame(honorTarget?: string) {
-    let updatedUser: UserProfile | undefined;
-    try { updatedUser = (await completeGame(gameId!, state.playerOrder[0] === localId ? winnerId ?? undefined : undefined))?.user; }
-    catch { /* leaving still works if the progress service is temporarily unavailable */ }
-    if (honorTarget) try { await submitHonor(gameId!, honorTarget); } catch { /* Honor may already have been awarded */ }
-    onLeave(updatedUser);
+    if (resultBusy) return;
+    setResultBusy(true);
+    try {
+      if (honorTarget) { await submitHonor(gameId!, honorTarget); setResultStatus("Honor awarded. Thank you for recognizing a good tablemate."); }
+      else {
+        const result = await completeGame(gameId!, winnerId ?? undefined);
+        setResultConfirmed(result?.status === "confirmed");
+        setResultStatus(result?.status === "confirmed" ? "Result confirmed. XP and league points have been awarded." : `${result?.confirmations ?? 0}/3 matching confirmations. Ask the other players to confirm the same result.`);
+      }
+    } catch (error) { setResultStatus(error instanceof Error ? error.message : "Could not save the result. Try again."); }
+    finally { setResultBusy(false); }
   }
 
   useEffect(() => {
@@ -156,30 +207,70 @@ export function CommanderBoard({
   }, []);
 
   useEffect(() => {
-    if (!gameId || !remoteApiEnabled) return;
+    if (!gameId || closed) return;
+    if (!remoteApiEnabled) {
+      if (cubeId) return; // CubeView watches the parent draft for all of its matches.
+      const check = () => { if (!findLobbyById(gameId)) setClosed(true); };
+      const timer = window.setInterval(check, 1000);
+      return () => window.clearInterval(timer);
+    }
+    mounted.current = true;
     let busy = false;
     const receive = async () => {
       if (busy) return; busy = true;
       try {
         const events = await gameActions(gameId, gameSequence.current);
-        for (const event of events) {
-          if (!event.clientActionId || !optimisticActions.current.delete(event.clientActionId)) dispatch(event.action);
-          gameSequence.current = Math.max(gameSequence.current, event.sequence);
+        if (!mounted.current) return;
+        const next = reconcileGame(confirmedState.current, gameSequence.current, pendingActions.current, events);
+        confirmedState.current = next.confirmed;
+        gameSequence.current = next.sequence;
+        pendingActions.current = next.pending;
+        if (events.length) setState(next.state);
+        setConnection("connected");
+      } catch (error) {
+        if (mounted.current) {
+          if (error instanceof TableClosedError) setClosed(true);
+          else { setConnection("offline"); setSyncError(error instanceof Error ? error.message : "Connection interrupted"); }
         }
-      } catch { /* the next poll retries transient failures */ }
+      }
       finally { busy = false; }
     };
     void receive();
     const timer = window.setInterval(() => void receive(), 140);
-    return () => { window.clearInterval(timer); };
-  }, [gameId]);
+    return () => { mounted.current = false; window.clearInterval(timer); };
+  }, [gameId, cubeId, closed]);
 
   function action(value: CommanderGameAction) {
-    if (!gameId || !remoteApiEnabled) return dispatch(value);
+    if (closed) return;
+    if (!gameId || !remoteApiEnabled) {
+      try {
+        if (cubeId) touchLocalCube(cubeId);
+        else if (gameId) touchLocalLobby(gameId);
+      } catch (error) {
+        if (error instanceof TableClosedError) { setClosed(true); return; }
+        throw error;
+      }
+      return dispatch(value);
+    }
+    if (connection !== "connected") return;
     const clientActionId = globalThis.crypto?.randomUUID?.() ?? `action-${Date.now()}-${Math.random()}`;
-    const optimistic = value.type !== "NEXT_PHASE" && value.type !== "NEXT_TURN" && value.type !== "SET_PHASE";
-    if (optimistic) { optimisticActions.current.add(clientActionId); dispatch(value); }
-    void sendGameAction(gameId, value, clientActionId).catch(() => optimisticActions.current.delete(clientActionId));
+    const changesPhase = value.type === "NEXT_PHASE" || value.type === "NEXT_TURN" || value.type === "SET_PHASE";
+    const expectedSequence = changesPhase ? gameSequence.current + pendingActions.current.length : undefined;
+    if (value.type === "CREATE_TOKEN") value = { ...value, idPrefix: `token-${clientActionId}` };
+    if (value.type === "CLONE_CARD") value = { ...value, copyId: `copy-${clientActionId}` };
+    pendingActions.current.push({ clientActionId, action: value });
+    dispatch(value);
+    sendQueue.current = sendQueue.current.then(async () => {
+      if (!mounted.current) return;
+      try { await sendGameAction(gameId, value, clientActionId, expectedSequence); }
+      catch (error) {
+        if (!mounted.current) return;
+        if (error instanceof TableClosedError) { setClosed(true); return; }
+        pendingActions.current = pendingActions.current.filter((item) => item.clientActionId !== clientActionId);
+        setState(reconcileGame(confirmedState.current, gameSequence.current, pendingActions.current, []).state);
+        setSyncError(error instanceof Error ? error.message : "Action could not be confirmed");
+      }
+    });
   }
 
   function startDrag(card: CommanderCardState, event: PointerEvent<HTMLElement>) {
@@ -231,6 +322,10 @@ export function CommanderBoard({
     const zone = dropZoneAt(event.clientX, event.clientY);
     const card = state.cards[current.cardId];
     if (!zone || !card || (zone === "commander" && (current.cardIds.length > 1 || card.id !== state.players[card.ownerId].commanderCardId))) return;
+    if (zone === "battlefield" && shouldQueuePlay(card)) {
+      action({ type: "MOVE_CARD", cardId: card.id, zone: "stack" });
+      return;
+    }
     if (zone === "battlefield" && battlefieldRef.current) {
       const bounds = battlefieldRef.current.getBoundingClientRect();
       const cardBounds = event.currentTarget.getBoundingClientRect();
@@ -275,7 +370,12 @@ export function CommanderBoard({
     setPinnedCardId((current) => current === card.id ? null : card.id);
   }
 
+  function shouldQueuePlay(card: CommanderCardState) {
+    return state.assistanceEnabled && !card.faceDown && (card.zone === "hand" || card.zone === "commander") && Boolean(assistedCard(card.name));
+  }
+
   function playAtCenter(card: CommanderCardState) {
+    if (shouldQueuePlay(card)) return action({ type: "MOVE_CARD", cardId: card.id, zone: "stack" });
     const offset = (localBattlefield.length % 5) * 4;
     const zIndex = Math.max(0, ...localBattlefield.map((permanent) => permanent.zIndex)) + 1;
     action({ type: "MOVE_CARD", cardId: card.id, zone: "battlefield", x: 42 + offset, y: 52, zIndex, manaCost: card.manaCost });
@@ -307,7 +407,7 @@ export function CommanderBoard({
   }
 
   function startArrow(event: PointerEvent<HTMLElement>) {
-    if (event.button !== 2) return;
+    if (event.button !== 0 && event.button !== 2) return;
     const target = event.target as HTMLElement;
     const from = arrowTarget(target);
     if (!from && battlefieldRef.current?.contains(target)) {
@@ -315,7 +415,7 @@ export function CommanderBoard({
       selectionRef.current = draft; setSelectionDraft(draft); setSelectedCardIds(new Set());
       event.preventDefault(); event.currentTarget.setPointerCapture?.(event.pointerId); return;
     }
-    if (!from) return;
+    if (!from || event.button !== 2) return;
     event.preventDefault();
     const draft = { from, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, clientX: event.clientX, clientY: event.clientY, started: false };
     arrowRef.current = draft;
@@ -384,54 +484,72 @@ export function CommanderBoard({
     return viewedZone.cardIds ? viewedZone.cardIds.map((id) => state.cards[id]).filter((card): card is CommanderCardState => Boolean(card && card.zone === viewedZone.zone)) : ordered;
   })() : [];
 
-  return <main className={`commander-screen ${dragVisual?.started ? "is-dragging-card" : ""} ${arrowDraft?.started ? "is-drawing-arrow" : ""} ${selectionDraft ? "is-selecting-cards" : ""}`} style={{ "--nt-green": state.players[localId].accentColor ?? "#62e6bb" } as CSSProperties} onPointerDown={startArrow} onPointerMove={moveArrow} onPointerUp={finishArrow} onPointerCancel={cancelArrow} onContextMenu={(event) => event.preventDefault()}>
-    <header className="game-topbar">
-      <div><img className="brand-logo" src="/novatable-logo.svg" alt="NovaTable" /><div><strong>{lobbyName}</strong><span>Commander · 4 players</span></div></div>
-      <div className="turn-status"><span>Turn {state.turn}</span><strong>{state.players[state.activePlayerId].name}</strong><i>{state.phase.replace("-", " ")}</i></div>
-      <div className="game-window-actions"><FullscreenButton /><button className="secondary-button" onClick={() => gameId && remoteApiEnabled ? setHonorOpen(true) : onLeave()}><X size={16} />Leave game</button></div>
-    </header>
-
+  if (closed) return <main className="forge-table" aria-label="Closed tabletop">
+    <section className="forge-wait card-panel"><p role="status">{TABLE_CLOSED_MESSAGE}</p>
+      <button type="button" className="secondary-button" onClick={() => onLeave()}>{players.length === 2 ? "Back to bracket" : "Back to home"}</button>
+    </section>
+  </main>;
+  const backLabel = players.length === 2 ? "Back to bracket" : "Leave game";
+  return <main aria-label={players.length === 2 ? "Cube tabletop" : "Commander tabletop"} className={`commander-screen ${players.length === 2 ? "duel-screen" : ""} ${dragVisual?.started ? "is-dragging-card" : ""} ${arrowDraft?.started ? "is-drawing-arrow" : ""} ${selectionDraft ? "is-selecting-cards" : ""}`} style={{ "--nt-green": state.players[localId].accentColor ?? "#62e6bb" } as CSSProperties} onPointerDown={startArrow} onPointerMove={moveArrow} onPointerUp={finishArrow} onPointerCancel={cancelArrow} onContextMenu={(event) => event.preventDefault()}>
+    {(connection === "offline" || connection === "syncing" || syncError) && <div className="game-sync-notice" role="status"><strong>{connection === "syncing" ? "Restoring the table…" : connection === "offline" ? "Reconnecting — actions paused" : "Table synchronized"}</strong><span>{syncError || "Please wait for the shared game history."}</span>{connection === "connected" && <button onClick={() => setSyncError("")}>Dismiss</button>}</div>}
+      <header className={`shared-center ${stackCards.length ? "has-stack" : ""}`} aria-label="Table controls">
+        <div className="turn-status"><span>Turn {state.turn}</span><strong>{state.players[state.activePlayerId].name}</strong><i>{state.phase.replace("-", " ")}</i></div>
+        <div className={`stack-tray ${dropZone === "stack" ? "is-drop-target" : ""}`} data-drop-zone="stack"><span>Stack {stackCards.length || ""}</span>{stackCards.map((card) => <CommanderCard key={card.id} card={card} selected={pinnedCardId === card.id} compact dragging={Boolean(dragVisual?.started && dragVisual.cardIds.includes(card.id))} {...(card.ownerId === localId ? cardInteractions(card) : { onHover: (hovered: boolean) => setHoveredCardId(hovered ? card.id : null) })} />)}</div>
+        <div className="phase-track" aria-label="Turn phases">{commanderPhases.map((phase) => <button className={state.phase === phase ? "is-current" : ""} aria-current={state.phase === phase ? "step" : undefined} disabled={state.activePlayerId !== localId || Boolean(nextStackItem)} key={phase} onClick={() => action({ type: "SET_PHASE", phase })}>{phase.replaceAll("-", " ")}</button>)}</div>
+        <div className="table-primary-action">
+          {nextStackItem ? <button className="primary-button" disabled={!canPassPriority} onClick={() => action({ type: "PASS_PRIORITY", playerId: state.priorityPlayerId!, itemId: nextStackItem.id })}>{canPassPriority ? "Pass priority" : `Waiting for ${state.players[state.priorityPlayerId ?? ""]?.name ?? "priority"}`}<ChevronRight size={16} /></button>
+            : <button className="primary-button" disabled={!canAdvancePhase} title={!canAdvancePhase ? `Waiting for ${state.players[nextPlayerId].name} to claim the next turn` : "Advance to the next phase"} onClick={() => action({ type: "NEXT_PHASE" })}>{state.phase === "end" && nextPlayerId === localId ? "Start your turn" : "Next phase"}<ChevronRight size={16} /></button>}
+        </div>
+        <nav className="game-window-actions" aria-label="Table navigation">
+          {onForge && <button type="button" className="secondary-button" onClick={onForge}>Forge preview</button>}
+          <FullscreenButton />
+          <button type="button" className="secondary-button game-back" title={backLabel} aria-label={backLabel} onClick={() => players.length === 4 && gameId && remoteApiEnabled ? setHonorOpen(true) : onLeave()}><ArrowLeft size={16} aria-hidden="true" /></button>
+        </nav>
+      </header>
     <section className="commander-table">
       <div className="opponents-grid">
         {opponents.map((playerId) => <OpponentBoard key={playerId} state={state} playerId={playerId} dispatch={action} onHover={setHoveredCardId} onContext={showContext} onViewZone={(zone) => setViewedZone({ playerId, zone })} />)}
       </div>
-
-      <div className={`shared-center ${stackCards.length ? "has-stack" : ""}`}>
-        <div className={`stack-tray ${dropZone === "stack" ? "is-drop-target" : ""}`} data-drop-zone="stack"><span>Stack {stackCards.length || ""}</span>{stackCards.map((card) => <CommanderCard key={card.id} card={card} selected={pinnedCardId === card.id} compact dragging={Boolean(dragVisual?.started && dragVisual.cardIds.includes(card.id))} {...(card.ownerId === localId ? cardInteractions(card) : { onHover: (hovered: boolean) => setHoveredCardId(hovered ? card.id : null) })} />)}</div>
-        <div className="phase-track">{commanderPhases.map((phase) => <button className={state.phase === phase ? "is-current" : ""} disabled={state.activePlayerId !== localId} key={phase} onClick={() => action({ type: "SET_PHASE", phase })}>{phase.replaceAll("-", " ")}</button>)}</div>
-      </div>
-
-      <section className="local-board">
+      <section className="local-board" aria-label="Your battlefield">
         <PlayerHud state={state} playerId={localId} dispatch={action} local />
         <div className="local-playmat">
           <div className="local-zones">
             <ZoneButton icon={<Layers3 />} label="Library" count={localLibrary.length} zone="library" active={dropZone === "library"} topCard={localLibrary[0]} onHover={setHoveredCardId} {...(localLibrary[0] ? dragInteractions(localLibrary[0]) : {})} onClick={() => { if (Date.now() >= suppressClickUntil.current) action({ type: "DRAW_CARD", playerId: localId }); }} onContext={(event) => { event.preventDefault(); setCardMenu(null); setZoneMenu({ zone: "library", x: event.clientX, y: event.clientY }); }} />
             <ZoneButton icon={<Archive />} label="Graveyard" count={localGraveyard.length} zone="graveyard" active={dropZone === "graveyard"} topCard={localGraveyard.at(-1)} onHover={setHoveredCardId} {...(localGraveyard.length ? dragInteractions(localGraveyard.at(-1)!) : {})} onClick={() => { if (Date.now() >= suppressClickUntil.current) setViewedZone({ playerId: localId, zone: "graveyard" }); }} onContext={(event) => { event.preventDefault(); setCardMenu(null); setZoneMenu({ zone: "graveyard", x: event.clientX, y: event.clientY }); }} />
             <ZoneButton icon={<Eye />} label="Exile" count={localExile.length} zone="exile" active={dropZone === "exile"} topCard={localExile.at(-1)} onHover={setHoveredCardId} {...(localExile.length ? dragInteractions(localExile.at(-1)!) : {})} onClick={() => { if (Date.now() >= suppressClickUntil.current) setViewedZone({ playerId: localId, zone: "exile" }); }} onContext={(event) => { event.preventDefault(); setCardMenu(null); setZoneMenu({ zone: "exile", x: event.clientX, y: event.clientY }); }} />
-            <div className={`commander-zone ${dropZone === "commander" ? "is-drop-target" : ""}`} data-drop-zone="commander">
+            {localCommander && <div className={`commander-zone ${dropZone === "commander" ? "is-drop-target" : ""}`} data-drop-zone="commander">
               <small>Commander <span className="tax-control"><button onClick={() => action({ type: "CHANGE_COMMANDER_TAX", playerId: localId, delta: -1 })}>−</button><b>Tax {state.players[localId].commanderTax}</b><button onClick={() => action({ type: "CHANGE_COMMANDER_TAX", playerId: localId, delta: 1 })}>+</button></span></small>
               {localCommander.zone === "commander" && <CommanderCard card={localCommander} selected={pinnedCardId === localCommander.id} dragging={Boolean(dragVisual?.started && dragVisual.cardIds.includes(localCommander.id))} {...cardInteractions(localCommander)} onDouble={() => playAtCenter(localCommander)} />}
               {localCommander.zone !== "commander" && <span className="empty-command-zone">Command zone</span>}
-            </div>
+            </div>}
           </div>
           <div ref={battlefieldRef} className={`battlefield-drop ${dropZone === "battlefield" ? "is-drop-target" : ""}`} data-drop-zone="battlefield">
-            {!localBattlefield.length && <span>Drag a card here — the battlefield is freely positionable</span>}
+            {!localBattlefield.length && <span>Drag a card here or double-click it in your hand</span>}
             {localBattlefield.map((card) => <CommanderCard key={card.id} card={card} selected={selectedCardIds.has(card.id) || pinnedCardId === card.id} dragging={Boolean(dragVisual?.started && dragVisual.cardIds.includes(card.id))} freePosition={battlefieldPlacement(card, localBattlefield)} {...cardInteractions(card)} onDouble={() => action({ type: card.tapped ? "UNTAP_CARD" : "TAP_CARD", cardId: card.id })} />)}
             {selectedCardIds.size > 1 && <small className="selection-count">{selectedCardIds.size} cards selected</small>}
           </div>
         </div>
         <div className={`local-hand ${dropZone === "hand" ? "is-drop-target" : ""}`} data-drop-zone="hand" onContextMenu={(event) => { if ((event.target as HTMLElement).closest("[data-card-id]")) return; event.preventDefault(); setCardMenu(null); setZoneMenu({ zone: "hand", x: event.clientX, y: event.clientY }); }}>
-          <span>Your hand <b>{localHand.length}</b></span>
+          <span>Your hand <b>{localHand.length}</b>{canDrawOpeningHand && <button className="secondary-button opening-draw" onClick={() => action({ type: "DRAW_CARD", playerId: localId, count: 7 })}>Draw opening hand</button>}</span>
           <div>{localHand.map((card) => <CommanderCard key={card.id} card={card} selected={pinnedCardId === card.id} dragging={Boolean(dragVisual?.started && dragVisual.cardIds.includes(card.id))} hand {...cardInteractions(card)} onDouble={() => playAtCenter(card)} />)}</div>
         </div>
       </section>
     </section>
 
-    <aside className="game-actions">
+    <aside className={`game-actions ${state.resolutionStack.length ? "has-resolution" : ""}`}>
       <CardPreview card={previewCard} canPeek={previewCard?.ownerId === localId} pinned={Boolean(pinnedCardId && previewCardId === pinnedCardId)} onUnpin={() => setPinnedCardId(null)} />
+      {state.resolutionStack.length > 0 && <section className="resolution-panel" aria-label="Resolution order">
+        <header><strong>Resolution order</strong><small>Last in → first out</small></header>
+        <ol>{[...state.resolutionStack].reverse().map((item, index) => <li key={item.id} onMouseEnter={() => setHoveredCardId(item.sourceId)} onMouseLeave={() => setHoveredCardId(null)}><b>{index + 1}</b><span>{item.label}<small>{state.players[item.controllerId].name} · {item.automatic ? "Automatic after priority" : "Resolve effects manually"}</small></span></li>)}</ol>
+        <p role="status">{state.players[state.priorityPlayerId ?? ""]?.name} has priority</p>
+      </section>}
       <section className="table-tools">
-        <header>Quick actions</header>
-        <div><button onClick={drawCards}><Hand size={15} />Draw X</button><button onClick={createCustomToken}><CopyPlus size={15} />Create token</button><button onClick={millCards}><Skull size={15} />Mill X</button><button onClick={lookAtTop}><Eye size={15} />Look / Scry X</button><button onClick={() => action({ type: "SHUFFLE_LIBRARY", playerId: localId, seed: Date.now() })}><Shuffle size={15} />Shuffle</button><button onClick={mulligan}><RotateCcw size={15} />Mulligan</button><button onClick={() => action({ type: "UNTAP_ALL", playerId: localId })}><Sparkles size={15} />Untap all</button><button onClick={rollDie}><Dices size={15} />Roll die</button><button onClick={() => action({ type: "FLIP_COIN", playerId: localId, result: Math.random() < .5 ? "heads" : "tails" })}><Coins size={15} />Flip coin</button><button onClick={() => action({ type: "CLEAR_ARROWS" })}><X size={15} />Clear arrows</button><button className="next-phase" disabled={!canAdvancePhase} title={state.phase === "end" ? nextPlayerId === localId ? "Claim your turn" : devTurnHandoff ? "Advance the development player turn" : `Waiting for ${state.players[nextPlayerId].name} to claim the next turn` : "Advance the table to the next phase"} onClick={() => action({ type: "NEXT_PHASE" })}>{state.phase === "end" && nextPlayerId === localId ? "Start your turn" : "Next phase"} <ChevronRight size={16} /></button></div>
+        <div><button onClick={drawCards}><Hand size={15} />Draw X</button><button onClick={mulligan}><RotateCcw size={15} />Mulligan</button></div>
+        <details className="table-manual"><summary>Table tools</summary><div>
+          <button onClick={createCustomToken}><CopyPlus size={15} />Create token</button><button onClick={millCards}><Skull size={15} />Mill X</button><button onClick={lookAtTop}><Eye size={15} />Look / Scry X</button><button onClick={() => action({ type: "SHUFFLE_LIBRARY", playerId: localId, seed: Date.now() })}><Shuffle size={15} />Shuffle</button><button onClick={() => action({ type: "UNTAP_ALL", playerId: localId })}><Sparkles size={15} />Untap all</button><button onClick={rollDie}><Dices size={15} />Roll die</button><button onClick={() => action({ type: "FLIP_COIN", playerId: localId, result: Math.random() < .5 ? "heads" : "tails" })}><Coins size={15} />Flip coin</button><button onClick={() => action({ type: "CLEAR_ARROWS" })}><X size={15} />Clear arrows</button>
+          <button title="Only reviewed effects are assisted. Targets, costs and replacement effects are manual." onClick={() => action({ type: "SET_ASSISTANCE", enabled: !state.assistanceEnabled })}>Assisted effects: {state.assistanceEnabled ? "on" : "off"}</button>
+          {[...state.resolutionStack].reverse().map((item) => <button key={item.id} onClick={() => action({ type: "COUNTER_STACK_ITEM", playerId: localId, itemId: item.id })}>Manually counter {item.label}</button>)}
+        </div></details>
       </section>
       <section className="game-log"><header><CircleDot size={14} /><strong>Game log & chat</strong></header><div>{[...state.log].reverse().slice(0, 30).map((entry) => <p key={entry.id}>{entry.message}</p>)}</div><form onSubmit={(event) => { event.preventDefault(); action({ type: "CHAT_MESSAGE", playerId: localId, text: chatMessage }); setChatMessage(""); }}><input aria-label="Game chat message" value={chatMessage} onChange={(event) => setChatMessage(event.target.value)} placeholder="Message the table" maxLength={500} /><button aria-label="Send game message"><Send size={13} /></button></form></section>
     </aside>
@@ -445,7 +563,14 @@ export function CommanderBoard({
     {dragVisual?.started && state.cards[dragVisual.cardId] && <div className="drag-card-preview" style={{ left: dragVisual.clientX - dragVisual.centerOffsetX, top: dragVisual.clientY - dragVisual.centerOffsetY }}><CommanderCard card={state.cards[dragVisual.cardId].zone === "library" && !state.cards[dragVisual.cardId].revealed ? { ...state.cards[dragVisual.cardId], faceDown: true } : state.cards[dragVisual.cardId]} selected={false} previewOnly /></div>}
     {artworkCardId && state.cards[artworkCardId] && <CardArtworkPicker cardName={state.cards[artworkCardId].name} onSelect={(printing) => action({ type: "SET_CARD_ARTWORK", cardId: artworkCardId, artworkUrl: printing?.imageUrl ?? null, backArtworkUrl: printing?.otherFaceImageUrl })} onClose={() => setArtworkCardId(null)} />}
     {gamePrompt && <GamePromptModal config={gamePrompt} onClose={() => setGamePrompt(null)} />}
-    {honorOpen && <div className="game-prompt-backdrop" role="presentation"><section className="game-prompt honor-prompt" role="dialog" aria-modal="true" aria-label="End game"><header><div><span className="kicker">End of game</span><strong>Record the result</strong><p>Every real player earns 100 XP. The winner earns 250 bonus XP.</p></div></header>{state.playerOrder[0] === localId && <><small className="honor-label">Winner (optional)</small><section>{state.playerOrder.filter((playerId) => !playerId.startsWith("bot-")).map((playerId) => <button className={winnerId === playerId ? "is-selected" : ""} key={`winner-${playerId}`} onClick={() => setWinnerId(playerId)}><span className="avatar">{state.players[playerId].avatar}</span><strong>{state.players[playerId].name}</strong><small>{winnerId === playerId ? "Winner selected" : "Select winner"}</small></button>)}</section></>}<small className="honor-label">Award Honor</small><section>{state.playerOrder.filter((playerId) => playerId !== localId && !playerId.startsWith("bot-")).map((playerId) => <button key={playerId} onClick={() => void finishGame(playerId)}><span className="avatar">{state.players[playerId].avatar}</span><strong>{state.players[playerId].name}</strong><small>Give +1 Honor & leave</small></button>)}</section><footer><button className="secondary-button" onClick={() => void finishGame()}>Save result & leave</button></footer></section></div>}
+    {honorOpen && <div className="game-prompt-backdrop" role="presentation"><section className="game-prompt honor-prompt" role="dialog" aria-modal="true" aria-label="End game">
+      <header><div><span className="kicker">Table agreement</span><strong>Confirm the result</strong><p>3 of 4 players must agree. Real-player games lasting 10+ minutes, with 5+ game actions per player, qualify.</p></div><button aria-label="Back to game" onClick={() => setHonorOpen(false)}><X size={18} /></button></header>
+      <p className="result-rewards">Participation: 100 XP + 10 points. Winner: +250 XP + 20 points. Honor is separate.</p>
+      <section>{state.playerOrder.filter((id) => !id.startsWith("bot-")).map((id) => <button disabled={resultBusy || resultConfirmed} className={winnerId === id ? "is-selected" : ""} key={id} onClick={() => setWinnerId(id)}><span className="avatar">{state.players[id].avatar}</span><strong>{state.players[id].name}</strong><small>{winnerId === id ? "Winner selected" : "Select winner"}</small></button>)}<button disabled={resultBusy || resultConfirmed} className={winnerId === "draw" ? "is-selected" : ""} onClick={() => setWinnerId("draw")}>Draw — no winner</button></section>
+      {resultStatus && <p role="status">{resultStatus}</p>}
+      {resultConfirmed && <><small className="honor-label">Sportsmanship — one Honor per game</small><section>{opponents.filter((id) => !id.startsWith("bot-")).map((id) => <button disabled={resultBusy} key={id} onClick={() => void finishGame(id)}>Honor {state.players[id].name}</button>)}</section></>}
+      <footer><button className="secondary-button" onClick={() => setHonorOpen(false)}>Back to table</button><button disabled={!winnerId || resultBusy} onClick={() => void finishGame()}>{resultBusy ? "Saving…" : resultConfirmed ? "Check result" : "Confirm / check result"}</button><button className="secondary-button" onClick={() => onLeave()}>Leave table</button></footer>
+    </section></div>}
     {selectionDraft && <div className="selection-marquee" style={{ left: Math.min(selectionDraft.startX, selectionDraft.clientX), top: Math.min(selectionDraft.startY, selectionDraft.clientY), width: Math.abs(selectionDraft.clientX - selectionDraft.startX), height: Math.abs(selectionDraft.clientY - selectionDraft.startY) }} />}
     <ArrowLayer arrows={state.arrows} attachments={Object.values(state.cards).filter((card) => card.attachedTo).map((card) => ({ id: `attachment-${card.id}`, from: { kind: "card", id: card.id }, to: { kind: "card", id: card.attachedTo! } }))} draft={arrowDraft} onRemove={(arrowId) => action({ type: "REMOVE_ARROW", arrowId })} />
   </main>;
@@ -461,13 +586,13 @@ function OpponentBoard({ state, playerId, dispatch, onHover, onContext, onViewZo
   const exile = cardsInZone(state, playerId, "exile");
   const revealedLibraryTop = library[0]?.revealed ? library[0] : null;
   const revealedHand = hand.filter((card) => card.revealed);
-  return <section className={`opponent-board ${state.activePlayerId === playerId ? "is-active" : ""}`}>
+  return <section className={`opponent-board ${state.activePlayerId === playerId ? "is-active" : ""}`} aria-label={`${player.name} battlefield`}>
     <PlayerHud state={state} playerId={playerId} dispatch={dispatch} />
     <aside className="opponent-zones">
-      <div className="opponent-commander">{commander.zone === "commander" && <CommanderCard card={commander} selected={false} compact onHover={(hovered) => onHover(hovered ? commander.id : null)} onContext={(event) => onContext(commander, event)} />}<span>Tax {player.commanderTax}</span></div>
-      <button title={revealedLibraryTop?.name ?? "Library"} onMouseEnter={() => revealedLibraryTop && onHover(revealedLibraryTop.id)} onMouseLeave={() => revealedLibraryTop && onHover(null)}><Layers3 size={15} /><span>Library</span><strong>{library.length}</strong>{revealedLibraryTop && <b>{revealedLibraryTop.name}</b>}</button>
-      <button onClick={() => onViewZone("graveyard")}><Archive size={15} /><span>Graveyard</span><strong>{graveyard.length}</strong></button>
-      <button onClick={() => onViewZone("exile")}><Eye size={15} /><span>Exile</span><strong>{exile.length}</strong></button>
+      {commander && <div className="opponent-commander">{commander.zone === "commander" && <CommanderCard card={commander} selected={false} compact onHover={(hovered) => onHover(hovered ? commander.id : null)} onContext={(event) => onContext(commander, event)} />}<span>Tax {player.commanderTax}</span></div>}
+      <ZoneButton icon={<Layers3 />} label="Library" count={library.length} zone="library" active={false} topCard={revealedLibraryTop ?? undefined} onHover={onHover} readOnly />
+      <ZoneButton icon={<Archive />} label="Graveyard" count={graveyard.length} zone="graveyard" active={false} topCard={graveyard.at(-1)} onHover={onHover} onClick={() => onViewZone("graveyard")} readOnly />
+      <ZoneButton icon={<Eye />} label="Exile" count={exile.length} zone="exile" active={false} topCard={exile.at(-1)} onHover={onHover} onClick={() => onViewZone("exile")} readOnly />
     </aside>
     <div className="opponent-public">
       <div className="opponent-battlefield">{!battlefield.length && <span className="opponent-battlefield-empty">Battlefield</span>}{battlefield.map((card, index) => <CommanderCard key={card.id} card={card} selected={false} freePosition={battlefieldPlacement(card, battlefield, [18 + index * 18, 50])} onHover={(hovered) => onHover(hovered ? card.id : null)} onContext={(event) => onContext(card, event)} onDouble={() => dispatch({ type: card.tapped ? "UNTAP_CARD" : "TAP_CARD", cardId: card.id })} />)}<div className="opponent-hand-count" title={revealedHand.length ? `${hand.length} cards · revealed: ${revealedHand.map((card) => card.name).join(", ")}` : `${hand.length} cards in hand`} onMouseEnter={() => revealedHand.length && onHover(revealedHand.at(-1)!.id)} onMouseLeave={() => revealedHand.length && onHover(null)}><Hand size={14} /><span>Hand</span><strong>{hand.length}</strong>{revealedHand.length > 0 && <b>{revealedHand.length} shown</b>}</div></div>
@@ -484,10 +609,10 @@ function ManaPool({ playerId, colors, pool, editable, dispatch }: { playerId: st
   return <div className="mana-pool" aria-label="Mana pool">{colors.map((color) => <span className={`mana-${color.toLowerCase()}`} key={color}>{editable && <button className="mana-remove" aria-label={`Remove ${color} mana`} onClick={() => dispatch({ type: "CHANGE_MANA", playerId, color, delta: -1 })}>−</button>}<img src={`https://svgs.scryfall.io/card-symbols/${color}.svg`} alt={`${color} mana`} /><b>{pool[color]}</b>{editable && <button className="mana-add" aria-label={`Add ${color} mana`} onClick={() => dispatch({ type: "CHANGE_MANA", playerId, color, delta: 1 })}>+</button>}</span>)}</div>;
 }
 
-function ZoneButton({ icon, label, count, zone, active, topCard, onHover, onClick, onContext, onPointerDown, onPointerMove, onPointerUp, onPointerCancel }: { icon: React.ReactNode; label: string; count: number; zone: CommanderZone; active: boolean; topCard?: CommanderCardState; onHover?: (cardId: string | null) => void; onClick?: () => void; onContext?: (event: MouseEvent<HTMLButtonElement>) => void } & Pick<CommanderCardProps, "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel">) {
+function ZoneButton({ icon, label, count, zone, active, topCard, onHover, onClick, onContext, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, readOnly = false }: { icon: React.ReactNode; label: string; count: number; zone: CommanderZone; active: boolean; topCard?: CommanderCardState; onHover?: (cardId: string | null) => void; onClick?: () => void; onContext?: (event: MouseEvent<HTMLButtonElement>) => void; readOnly?: boolean } & Pick<CommanderCardProps, "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel">) {
   const record = useCardRecord(topCard?.name ?? "");
   const visibleTop = zone !== "library" || topCard?.revealed;
-  return <button type="button" className={`commander-zone-button zone-${zone} ${active ? "is-drop-target" : ""}`} data-drop-zone={zone} onClick={onClick} onContextMenu={onContext} onMouseEnter={() => visibleTop && topCard && onHover?.(topCard.id)} onMouseLeave={() => visibleTop && topCard && onHover?.(null)} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} title={zone === "library" ? "Library — drag the top card, click to draw, right-click for actions" : `${label} — drag the top card, click to view, right-click for actions`}>
+  return <button type="button" className={`commander-zone-button zone-${zone} ${active ? "is-drop-target" : ""}`} data-drop-zone={readOnly ? undefined : zone} onClick={onClick} onContextMenu={onContext} onMouseEnter={() => visibleTop && topCard && onHover?.(topCard.id)} onMouseLeave={() => visibleTop && topCard && onHover?.(null)} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} title={readOnly ? `${label} · ${count} cards` : zone === "library" ? "Library — drag the top card, click to draw, right-click for actions" : `${label} — drag the top card, click to view, right-click for actions`}>
     <span className="zone-pile">{visibleTop && topCard ? record?.imageUrl ? <img src={record.imageUrl} alt={topCard.name} /> : <em>{topCard.name}</em> : zone === "library" ? <img src="/magic-card-back.png" alt="Magic card back" /> : icon}<strong>{count}</strong></span>
     <span className="zone-label">{label}</span>
   </button>;
@@ -645,10 +770,11 @@ function CardContextMenu({ card, selectedCards, battlefield, players, isCommande
   return <aside className="card-context-menu" style={style} role="menu">
     <header><span>{card.name}</span><small>{card.zone}{card.annotation ? ` · ${card.annotation}` : ""}</small></header>
     {selectedCards.length > 1 && <section className="multi-card-actions"><span>{selectedCards.length} cards selected</span><button onClick={() => runSelected((selected) => ({ type: "TAP_CARD", cardId: selected.id }))}>Tap selected</button><button onClick={() => runSelected((selected) => ({ type: "UNTAP_CARD", cardId: selected.id }))}>Untap selected</button><button onClick={() => runSelected((selected) => ({ type: "MOVE_CARD", cardId: selected.id, zone: "hand" }))}>Selected to hand</button><button onClick={() => runSelected((selected) => ({ type: "MOVE_CARD", cardId: selected.id, zone: "graveyard" }))}>Selected to graveyard</button><button onClick={() => runSelected((selected) => ({ type: "MOVE_CARD", cardId: selected.id, zone: "exile" }))}>Exile selected</button><button onClick={() => runSelected((selected) => ({ type: "ADD_COUNTER", cardId: selected.id, delta: 1 }))}>+1/+1 on selected</button></section>}
-    {shortcuts.length > 0 && <section className="card-text-actions"><span>From card text</span>{shortcuts.map((shortcut, index) => <button key={`${shortcut.kind}-${shortcut.label}-${index}`} onClick={() => runShortcut(shortcut)}>{shortcut.label}<CopyPlus size={12} /></button>)}</section>}
+    {shortcuts.length > 0 && <section className="card-text-actions"><span>From card text · manual{assistedCard(card.name) ? " (check pending triggers first)" : ""}</span>{shortcuts.map((shortcut, index) => <button key={`${shortcut.kind}-${shortcut.label}-${index}`} onClick={() => runShortcut(shortcut)}>{shortcut.label}<CopyPlus size={12} /></button>)}</section>}
     {card.zone === "battlefield" && <button onClick={() => run({ type: card.tapped ? "UNTAP_CARD" : "TAP_CARD", cardId: card.id })}>{card.tapped ? "Untap" : "Tap"}<kbd>2× click</kbd></button>}
     {card.zone !== "battlefield" && <button onClick={() => run({ type: "MOVE_CARD", cardId: card.id, zone: "battlefield", x: 50, y: 50 })}>Move to battlefield</button>}
     {card.zone !== "stack" && <button onClick={() => run({ type: "MOVE_CARD", cardId: card.id, zone: "stack" })}>Move to stack</button>}
+    <button onClick={() => { onPrompt({ title: "Track a triggered ability", description: "Manual effect: the stack tracks priority and order, but you apply this ability yourself.", fields: [{ key: "label", label: "Ability description", value: "Triggered ability" }], onSubmit: ({ label }) => dispatch({ type: "QUEUE_MANUAL_TRIGGER", cardId: card.id, label }) }); onClose(); }}>Add triggered ability to stack…</button>
     <button onClick={() => run({ type: "MOVE_CARD", cardId: card.id, zone: "hand" })}>Move to hand</button>
     <button onClick={() => run({ type: "MOVE_CARD", cardId: card.id, zone: "graveyard" })}>Graveyard / Sacrifice</button>
     <button onClick={() => run({ type: "MOVE_CARD", cardId: card.id, zone: "exile" })}>Exile</button>

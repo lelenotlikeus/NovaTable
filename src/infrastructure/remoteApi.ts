@@ -1,3 +1,5 @@
+import { TABLE_CLOSED_CODE, TableClosedError } from "../../shared/table-idle.mjs";
+
 const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "");
 const TOKEN_KEY = "novatable.remote-token.v1";
 
@@ -16,13 +18,15 @@ export async function remoteApi<T>(path: string, init: RequestInit = {}): Promis
   const token = localStorage.getItem(TOKEN_KEY);
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
+    signal: init.signal ?? AbortSignal.timeout(15000),
     headers: {
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init.headers
     }
   });
-  const result = await response.json().catch(() => ({})) as { error?: string };
+  const result = await response.json().catch(() => ({})) as { error?: string; code?: string };
+  if (response.status === 410 && result.code === TABLE_CLOSED_CODE) throw new TableClosedError(result.error);
   if (!response.ok) throw new Error(result.error || `NovaTable service error (${response.status}).`);
   return result as T;
 }

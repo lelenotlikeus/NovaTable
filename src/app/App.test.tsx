@@ -16,7 +16,7 @@ describe("NovaTable vertical slice", () => {
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
 
     expect(await screen.findByText("Bring the pod together.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Decks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deck library" }));
     fireEvent.change(screen.getByLabelText("Commander"), { target: { value: "Atraxa, Praetors' Voice" } });
     fireEvent.change(screen.getByLabelText("Card list"), { target: { value: "1 Sol Ring\n98 Forest" } });
     fireEvent.click(screen.getByRole("button", { name: /import commander deck/i }));
@@ -42,7 +42,8 @@ describe("NovaTable vertical slice", () => {
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
 
-    expect(await screen.findByText("Commander · 4 players")).toBeInTheDocument();
+    const table = within(await screen.findByRole("main", { name: "Commander tabletop" }));
+    expect(table.getAllByRole("region", { name: /battlefield$/ })).toHaveLength(4);
     expect(screen.getAllByText("40")).toHaveLength(4);
     expect(document.querySelector('[data-player-target="bot-1"] .mana-pool')).toHaveTextContent("0000");
     expect(document.querySelector('[data-player-target="bot-1"] .mana-w')).toBeNull();
@@ -74,13 +75,21 @@ describe("NovaTable vertical slice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /profile & settings/i }));
     expect(document.querySelectorAll(".security-row")).toHaveLength(3);
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    const emailSummary = screen.getByText("Sign-in email");
+    expect(emailSummary.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(emailSummary);
+    expect(emailSummary.closest("details")).toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Update email" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /Light Parchment/i }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Nova Planeswalker" } });
     fireEvent.change(screen.getByLabelText("Bio"), { target: { value: "Commander player" } });
     fireEvent.change(screen.getByLabelText("Interface accent"), { target: { value: "#ff7755" } });
     fireEvent.click(screen.getByRole("button", { name: /save profile/i }));
 
     expect(await screen.findByText("Profile saved")).toBeInTheDocument();
-    expect(currentUser()).toMatchObject({ displayName: "Nova Planeswalker", bio: "Commander player", accentColor: "#ff7755" });
+    expect(currentUser()).toMatchObject({ displayName: "Nova Planeswalker", bio: "Commander player", accentColor: "#ff7755", theme: "light" });
   });
 
   it("opens a saved deck and persists card-level edits", async () => {

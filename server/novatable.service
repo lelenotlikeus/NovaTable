@@ -5,14 +5,19 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/novatable/server
+Environment=HOST=127.0.0.1
 Environment=PORT=4747
 Environment=NOVATABLE_DATA=/var/lib/novatable
 Environment=NOVATABLE_PUBLIC=/opt/novatable/public
+EnvironmentFile=-/etc/novatable/forge.env
+EnvironmentFile=-/etc/novatable/mail.env
 ExecStart=/usr/bin/node /opt/novatable/server/server.mjs
 Restart=always
 RestartSec=3
 User=novatable
 Group=novatable
+StateDirectory=novatable
+StateDirectoryMode=0700
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

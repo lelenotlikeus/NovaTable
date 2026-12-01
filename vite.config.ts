@@ -13,6 +13,7 @@ export default defineConfig({
   envPrefix: ["VITE_", "TAURI_"],
   test: {
     environment: "jsdom",
+    env: { VITE_API_URL: "" },
     setupFiles: "./src/test/setup.ts",
     css: true,
     exclude: ["server/**", "node_modules/**"]

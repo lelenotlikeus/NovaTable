@@ -50,11 +50,38 @@ describe("Commander board interactions", () => {
     expect(document.querySelector(".player-hud.is-local .mana-g b")).toHaveTextContent("1");
   });
 
+  it("puts turn and match controls in one bar without a lobby banner", () => {
+    const onLeave = vi.fn();
+    render(<CommanderBoard players={players} startingLife={40} lobbyName="Commander Night" onLeave={onLeave} />);
+    expect(screen.queryByText("Commander Night")).not.toBeInTheDocument();
+    const controls = within(screen.getByLabelText("Table controls"));
+    expect(controls.getByRole("button", { name: "Next phase" })).toBeEnabled();
+    const navigation = within(controls.getByRole("navigation", { name: "Table navigation" }));
+    expect(navigation.getByRole("button", { name: "Enter fullscreen" })).toBeEnabled();
+    expect(screen.getAllByRole("region", { name: /battlefield$/ })).toHaveLength(4);
+    fireEvent.click(navigation.getByRole("button", { name: "Leave game" }));
+    expect(onLeave).toHaveBeenCalledOnce();
+  });
+
   it("starts with an empty hand and lets the player draw the opening seven", () => {
     render(<CommanderBoard players={players} startingLife={40} lobbyName="Commander Night" onLeave={() => undefined} />);
     expect(document.querySelector(".local-hand > span")).toHaveTextContent("0");
-    drawCards(7);
+    fireEvent.click(screen.getByRole("button", { name: "Draw opening hand" }));
     expect(document.querySelector(".local-hand > span")).toHaveTextContent("7");
+    expect(screen.queryByRole("button", { name: "Draw opening hand" })).not.toBeInTheDocument();
+  });
+
+  it("queues a supported spell from hand and replaces Next phase with Pass priority until it resolves", () => {
+    const seats = players.slice(0, 2).map((player, index) => ({ ...player, id: index ? "bot-cube" : player.id, commander: "", cards: [{ name: "Night's Whisper", quantity: 1 }, { name: "Swamp", quantity: 39 }] }));
+    render(<CommanderBoard players={seats} startingLife={20} lobbyName="Cube duel" onLeave={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Draw opening hand" }));
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Night's Whisper" }));
+    expect(screen.getByLabelText("Resolution order")).toHaveTextContent("Automatic after priority");
+    expect(screen.queryByRole("button", { name: "Next phase" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Pass priority" }));
+    expect(screen.queryByLabelText("Resolution order")).not.toBeInTheDocument();
+    expect(document.querySelector(".player-hud.is-local .life-stepper strong")).toHaveTextContent("18");
+    expect(screen.getByRole("button", { name: "Next phase" })).toBeEnabled();
   });
 
   it("lets every player advance phases but only the next player claim a turn from end", () => {
@@ -163,7 +190,7 @@ describe("Commander board interactions", () => {
     expect(document.querySelector(".battlefield-drop [data-card-id]")).toBeNull();
   });
 
-  it("selects multiple permanents with right-drag and moves or acts on them together", async () => {
+  it.each([0, 2])("selects multiple permanents with mouse button %s and moves or acts on them together", async (button) => {
     renderGame();
     fireEvent.doubleClick(screen.getByRole("button", { name: "Sol Ring" }));
     fireEvent.doubleClick(screen.getAllByRole("button", { name: "Forest" })[0]);
@@ -175,9 +202,9 @@ describe("Commander board interactions", () => {
     solRing.getBoundingClientRect = vi.fn(() => rect(460, 250, 120, 168));
     forest.getBoundingClientRect = vi.fn(() => rect(500, 250, 120, 168));
 
-    fireEvent.pointerDown(battlefield, { button: 2, pointerId: 31, clientX: 430, clientY: 220 });
-    fireEvent.pointerMove(battlefield, { button: 2, pointerId: 31, clientX: 650, clientY: 460 });
-    fireEvent.pointerUp(battlefield, { button: 2, pointerId: 31, clientX: 650, clientY: 460 });
+    fireEvent.pointerDown(battlefield, { button, pointerId: 31, clientX: 430, clientY: 220 });
+    fireEvent.pointerMove(battlefield, { button, pointerId: 31, clientX: 650, clientY: 460 });
+    fireEvent.pointerUp(battlefield, { button, pointerId: 31, clientX: 650, clientY: 460 });
     expect(solRing).toHaveClass("is-selected"); expect(forest).toHaveClass("is-selected");
 
     solRing.setPointerCapture = vi.fn(); document.elementFromPoint = vi.fn(() => battlefield);
@@ -334,6 +361,7 @@ describe("Commander board interactions", () => {
 
   it("keeps scry views fixed when a shown card leaves the library", () => {
     render(<CommanderBoard players={players} startingLife={40} lobbyName="Commander Night" onLeave={() => undefined} />);
+    fireEvent.click(screen.getByText("Table tools"));
     fireEvent.click(screen.getByRole("button", { name: "Look / Scry X" }));
     const prompt = screen.getByRole("dialog", { name: "Look at top cards" });
     fireEvent.change(within(prompt).getByLabelText("Number of cards"), { target: { value: "3" } });
@@ -362,6 +390,8 @@ describe("Commander board interactions", () => {
     fireEvent.click(within(menu).getByRole("button", { name: "Turn face down" }));
     expect(within(stack).getByAltText("Face-down card")).toBeInTheDocument();
 
+    expect(screen.getByRole("button", { name: "attackers" })).toBeDisabled();
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole("button", { name: /^Pass priority/ }));
     fireEvent.click(screen.getByRole("button", { name: "attackers" }));
     expect(document.querySelector(".turn-status i")).toHaveTextContent("attackers");
   });

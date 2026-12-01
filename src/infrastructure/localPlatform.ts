@@ -9,6 +9,7 @@ import type {
   UserProfile
 } from "../domain/platform/types";
 import { clearRemoteToken, remoteApi, remoteApiEnabled, storeRemoteToken } from "./remoteApi";
+import { TABLE_IDLE_MS, TableClosedError } from "../../shared/table-idle.mjs";
 
 const DATA_KEY = "novatable.platform.v1";
 const SESSION_KEY = "novatable.session.v1";
@@ -40,6 +41,11 @@ function read(): PlatformData {
       data.friendships = data.friendships.filter((friendship) => !friendship.fromId.startsWith("demo-") && !friendship.toId.startsWith("demo-"));
       data.lobbies = data.lobbies.filter((lobby) => lobby.id !== "public-commander" && !lobby.hostId.startsWith("demo-"));
       data.invites = data.invites.filter((invite) => !invite.fromId.startsWith("demo-") && !invite.toId.startsWith("demo-") && invite.lobbyId !== "public-commander");
+      const expired = new Set(data.lobbies.filter((lobby) => Date.now() - (lobby.lastActivityAt ?? lobby.createdAt) >= TABLE_IDLE_MS).map(({ id }) => id));
+      if (expired.size) {
+        data.lobbies = data.lobbies.filter(({ id }) => !expired.has(id));
+        data.invites = data.invites.filter(({ lobbyId }) => !expired.has(lobbyId));
+      }
       if (size !== data.directory.length + data.friendships.length + data.lobbies.length + data.invites.length) write(data);
       return data;
     } catch { /* reset below */ }
@@ -341,8 +347,11 @@ export function kickLobbyPlayer(lobbyId: string, hostId: string, playerId: strin
 
 export function inviteFriendToLobby(lobbyId: string, fromId: string, toId: string) {
   const data = read();
+  const lobby = data.lobbies.find((candidate) => candidate.id === lobbyId);
+  if (!lobby && !remoteApiEnabled) throw new TableClosedError();
   if (!data.invites.some((invite) => invite.lobbyId === lobbyId && invite.toId === toId))
     data.invites.push({ id: id("invite"), lobbyId, fromId, toId, createdAt: Date.now() });
+  if (lobby) lobby.lastActivityAt = Date.now();
   write(data);
 }
 
@@ -403,10 +412,12 @@ export function answerFriendRequest(friendshipId: string, accept: boolean) {
   write(data);
 }
 
+export function touchLocalLobby(lobbyId: string) { updateLobby(lobbyId, () => {}); }
+
 function updateLobby(lobbyId: string, mutation: (lobby: Lobby) => void): Lobby {
   const data = read(); const lobby = data.lobbies.find((candidate) => candidate.id === lobbyId);
-  if (!lobby) throw new Error("Lobby no longer exists.");
-  mutation(lobby); write(data); return structuredClone(lobby);
+  if (!lobby) throw new TableClosedError();
+  mutation(lobby); lobby.lastActivityAt = Date.now(); write(data); return structuredClone(lobby);
 }
 
 export function resetLocalPlatformForTests() {

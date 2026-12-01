@@ -1,0 +1,335 @@
+/* Client chrome and onboarding. In-game tables keep their own visual tokens. */
+:is(.astral-shell, .nova-auth, .card-download-backdrop) {
+  --nt-bg: #0b100e;
+  --nt-surface: #121b16;
+  --nt-raised: #1a241d;
+  --nt-panel: var(--nt-surface);
+  --nt-text: #f3efe4;
+  --nt-muted: #aeb9ac;
+  --nt-line: #c1b78932;
+  --astral-gold: #e5c785;
+  --astral-display: Georgia, "Times New Roman", serif;
+  --astral-gutter: clamp(16px, 3.3vw, 60px);
+  --astral-ease: cubic-bezier(.2,.72,.26,1);
+  color: var(--nt-text);
+}
+[data-theme="light"] :is(.astral-shell, .nova-auth, .card-download-backdrop) {
+  --nt-bg: #f3efe5;
+  --nt-surface: #fffaf0;
+  --nt-raised: #eee7d5;
+  --nt-text: #1c2921;
+  --nt-muted: #536055;
+  --nt-line: #574d342f;
+  --astral-gold: #74541f;
+}
+:is(.astral-shell, .nova-auth, .card-download-backdrop) :focus-visible {
+  outline: 2px solid var(--astral-gold);
+  outline-offset: 3px;
+}
+:is(.astral-shell, .nova-auth, .card-download-backdrop) button:not(:disabled) { cursor: pointer; }
+
+/* One illustration, three distinct crops. */
+.astral-shell .home-hero, .astral-shell .profile-banner, .nova-auth .auth-story {
+  --astral-gold: #ebce8d;
+  --art-ink: #f9f2df;
+  --art-muted: #dadcce;
+  --art-line: #e8d6a345;
+  position: relative;
+  isolation: isolate;
+  color: var(--art-ink);
+  background-color: #0d1712;
+}
+.astral-shell .home-hero p, .astral-shell .profile-banner p, .nova-auth .auth-story p { color: var(--art-muted); }
+.astral-shell .home-hero .kicker, .astral-shell .profile-banner .kicker, .nova-auth .auth-story .kicker { color: var(--astral-gold); }
+.astral-shell .home-hero :is(.primary-button,.secondary-button), .nova-auth .auth-submit {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 10px 20px;
+  border: 1px solid #ecd198;
+  background: #ebce8d;
+  color: #17241b;
+  font-weight: 800;
+  border-radius: 7px;
+}
+.astral-shell .home-hero .primary-button:hover, .nova-auth .auth-submit:hover { background: #f7e0ad; }
+.astral-shell .home-hero .secondary-button, .astral-shell .profile-banner .secondary-button {
+  border-color: var(--art-line);
+  background: #111b16d9;
+  color: var(--art-ink);
+}
+.astral-shell .home-hero .secondary-button:hover, .astral-shell .profile-banner .secondary-button:hover { border-color: var(--astral-gold); }
+
+/* Sign-in */
+.auth-screen.nova-auth {
+  min-height: 100dvh;
+  grid-template-columns: minmax(0, 1.28fr) minmax(380px, .72fr);
+  background: var(--nt-bg);
+}
+.nova-auth .auth-story {
+  display: flex;
+  gap: 22px;
+  padding: clamp(24px, 5.3vw, 88px);
+  border-color: var(--art-line);
+  background:
+    linear-gradient(180deg, #09130abf, #09130a14 37%, #09130ab0 63%, #09130aed),
+    url('/astral-table.webp') 69% 49% / cover no-repeat #131f17;
+}
+.nova-auth .auth-story::after { display: none; }
+.nova-auth .auth-story .brand-lockup { width: fit-content; color: var(--art-ink); }
+.nova-auth .auth-story .brand-lockup img { width: 48px; height: 48px; }
+.nova-auth .auth-story__copy { margin-block-start: auto; }
+.nova-auth .auth-story h1 { max-width: 13ch; margin: 12px 0 18px; font: 400 clamp(48px, 6vw, 108px)/.95 var(--astral-display); letter-spacing: -.058em; text-wrap: balance; }
+.nova-auth .auth-story__copy > p { margin: 0; }
+.auth-editions { display: flex; align-items: center; gap: 10px; padding-top: 18px; border-top: 1px solid var(--art-line); color: var(--art-muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.auth-editions i { width: 4px; height: 4px; border-radius: 50%; background: var(--astral-gold); }
+.nova-auth .auth-panel { display: grid; place-items: center; min-height: 0; padding: clamp(24px, 5vw, 74px); background: radial-gradient(circle at 100% 0%, #7b7d2814, transparent 45%), var(--nt-bg); }
+.nova-auth .auth-panel__inner { width: min(430px, 100%); padding: clamp(22px, 2.6vw, 42px); border: 1px solid var(--nt-line); border-radius: 16px; background: var(--nt-surface); box-shadow: 0 24px 80px #0003; }
+.nova-auth .auth-panel .kicker { color: var(--astral-gold); }
+.nova-auth .auth-panel h2 { font: 400 clamp(33px, 3.1vw, 50px)/1.04 var(--astral-display); letter-spacing: -.035em; }
+.nova-auth .auth-panel__inner > p { font-size: 14px; margin: 8px 0 20px; }
+.nova-auth .auth-tabs { border: 1px solid var(--nt-line); background: var(--nt-bg); }
+.nova-auth .auth-tabs button { min-height: 44px; padding: 8px; }
+.nova-auth .auth-tabs button.is-active { background: var(--nt-raised); box-shadow: inset 0 -2px var(--astral-gold); }
+.nova-auth .auth-fields label { color: var(--nt-text); font-size: 12px; }
+.nova-auth .auth-fields label > span { background: var(--nt-bg); }
+.nova-auth .auth-fields label > span:focus-within {
+  border-color: var(--astral-gold);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--astral-gold) 22%, transparent);
+}
+.nova-auth .auth-fields input:focus { outline: none; box-shadow: none; }
+.nova-auth .auth-fields .auth-link {
+  justify-self: end; min-height: 44px; margin-block: -8px; padding: 5px 2px;
+  border: 0; border-radius: 4px; background: transparent; color: var(--astral-gold); font-weight: 700;
+}
+.nova-auth .auth-link:hover { text-decoration: underline; }
+.nova-auth .auth-link-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.nova-auth .auth-submit:hover { transform: none; }
+.nova-auth .auth-message {
+  margin: 0; padding: 10px 12px; border: 1px solid var(--nt-line); border-radius: 8px;
+  color: var(--nt-text); background: var(--nt-raised); font-size: 14px; line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .nova-auth .auth-fields label > span:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
+}
+.nova-auth .auth-fields svg, .nova-auth .local-note { color: var(--nt-muted); }
+.nova-auth .auth-submit svg { color: currentColor; }
+
+/* App shell + Home */
+.platform-shell.astral-shell {
+  min-height: 100dvh;
+  grid-template-columns: clamp(190px, 15vw, 244px) minmax(0, 1fr);
+  background: radial-gradient(ellipse at 96% 0%, #c8a15112, transparent 37%), var(--nt-bg);
+}
+.astral-shell .app-sidebar { gap: 12px; height: 100dvh; padding: 24px 12px 16px; background: linear-gradient(165deg, #2b493225, transparent 50%), var(--nt-surface); }
+.astral-shell .app-sidebar .brand-lockup { padding: 0 6px 20px; margin-bottom: 4px; border-bottom: 1px solid var(--nt-line); }
+.astral-shell .app-sidebar .brand-lockup strong { font: 400 25px/1 var(--astral-display); letter-spacing: -.035em; }
+.astral-shell .app-sidebar nav button { gap: 10px; min-width: 0; min-height: 46px; color: var(--nt-muted); }
+.astral-shell .app-sidebar nav button svg { flex: none; width: 17px; }
+.astral-shell .app-sidebar nav button:is(:hover,.is-active) { color: var(--nt-text); background: var(--nt-raised); }
+.astral-shell .app-sidebar nav button.is-active { box-shadow: inset 2px 0 var(--nt-green); }
+.astral-shell .app-sidebar nav button.is-active::after { display: none; }
+.astral-shell button.sidebar-account { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; width: 100%; padding: 8px; border: 1px solid var(--nt-line); border-radius: 9px; color: var(--nt-text); background: var(--nt-bg); text-align: start; }
+.astral-shell button.sidebar-account:hover { background: var(--nt-raised); }
+.astral-shell button.sidebar-account > .avatar { display: grid; place-items: center; margin: 0; color: #f5eedc; }
+.astral-shell .sidebar-account > div { min-width: 0; }
+.astral-shell .sidebar-account strong, .astral-shell .sidebar-account div > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.astral-shell .platform-topbar { padding-inline: var(--astral-gutter); background: var(--nt-surface); }
+.astral-shell .astral-crumb { min-width: 0; color: var(--nt-muted); }
+.astral-shell .astral-crumb svg { color: var(--astral-gold); flex: none; }
+.astral-shell .astral-crumb strong { color: var(--nt-text); }
+.astral-shell .astral-mode { padding: 4px 8px; border: 1px solid var(--nt-line); border-radius: 5px; color: var(--nt-muted); white-space: nowrap; }
+.astral-shell .platform-window-actions .fullscreen-button { color: var(--nt-text); }
+.astral-shell .page-content { width: min(1420px, calc(100% - var(--astral-gutter) * 2)); }
+.astral-shell .page-heading h1 { font: 400 clamp(38px, 4vw, 61px)/1.05 var(--astral-display); letter-spacing: -.04em; }
+.astral-shell .kicker { color: var(--astral-gold); }
+.astral-shell :is(.card-panel,.profile-peek) { border-color: var(--nt-line); background-color: var(--nt-surface); }
+.astral-shell .home-page { padding-top: clamp(18px, 2.8vw, 42px); }
+.astral-shell .home-page::before { display: none; }
+.astral-shell .home-hero {
+  min-height: clamp(365px, 36vw, 530px);
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(24px, 4.3vw, 72px);
+  border: 1px solid #e8d6a34f;
+  border-radius: 15px;
+  background:
+    linear-gradient(90deg, #0a130ef7 2%, #0a130eaa 38%, #0a130e18 76%),
+    linear-gradient(0deg, #0a130ed6, transparent 32%),
+    url('/astral-table.webp') 68% 49% / cover no-repeat #131f17;
+}
+.astral-shell .home-hero::before { inset: 9px; width: auto; height: auto; opacity: 1; border: 1px solid #e8d6a326; border-radius: 9px; background: none; pointer-events: none; }
+.astral-shell .home-hero::after { display: none; }
+.home-hero__copy { position: relative; }
+.astral-shell .home-hero h1 { margin: 14px 0 18px; color: var(--art-ink); font: 400 clamp(52px, 7.1vw, 118px)/.91 var(--astral-display); letter-spacing: -.06em; text-wrap: unset; }
+.astral-shell .home-hero p { max-width: 43ch; font-size: clamp(15px, 1.4vw, 18px); overflow-wrap: anywhere; }
+.astral-shell .hero-actions { flex-wrap: wrap; gap: 10px; }
+.hero-caption { position: absolute; right: 23px; bottom: 20px; display: flex; align-items: center; gap: 7px; color: var(--art-muted); font: 11px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .08em; }
+.home-destinations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.astral-shell .home-destinations button { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: clamp(10px, 1.8vw, 24px); padding: 16px; border: 1px solid var(--nt-line); border-radius: 11px; background: linear-gradient(118deg, #416c3730, transparent 62%), var(--nt-surface); text-align: start; transition: border-color .18s, background-color .18s; }
+.astral-shell .home-destinations button + button { background-image: linear-gradient(118deg, #ab74352e, transparent 62%); }
+.astral-shell .home-destinations button:hover { border-color: var(--astral-gold); background-color: var(--nt-raised); }
+.destination-icon { width: 45px; height: 45px; display: grid; place-items: center; color: var(--astral-gold); border: 1px solid var(--nt-line); border-radius: 50%; }
+.home-destinations button > span:nth-child(2) { display: grid; gap: 4px; }
+.home-destinations button small { color: var(--astral-gold); font-size: 11px; text-transform: uppercase; letter-spacing: .07em; }
+.home-destinations button strong { color: var(--nt-text); font: 400 clamp(24px, 2.25vw, 35px)/1.05 var(--astral-display); }
+.home-destinations button span span { color: var(--nt-muted); }
+.home-destinations button > svg { color: var(--astral-gold); }
+.astral-shell .home-page .quick-join { display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; border-color: var(--nt-line); border-inline-start: 2px solid var(--astral-gold); background: var(--nt-surface); }
+.astral-shell .quick-join form { display: flex; min-width: 0; flex-wrap: wrap; gap: 7px; }
+.astral-shell .quick-join input { width: clamp(128px, 12vw, 186px); min-height: 44px; letter-spacing: 0; background: var(--nt-bg); }
+.astral-shell .quick-join form button { min-height: 44px; background: #ebce8d; color: #17241b; }
+.astral-shell .home-grid { grid-template: "tables friends" auto "decks invites" auto "league league" auto / minmax(0, 1.28fr) minmax(0,1fr); gap: 14px; }
+.home-tables { grid-area: tables; }.home-decks { grid-area: decks; }.home-friends { grid-area: friends; }.home-invites { grid-area: invites; }.home-grid .league-panel { grid-area: league; }
+.astral-shell .home-grid > section { min-height: 0; min-width: 0; border-radius: 11px; }
+.astral-shell .home-page .section-title { border-color: var(--nt-line); gap: 10px; margin-bottom: 4px; }
+.astral-shell .home-page .section-title strong { font: 400 clamp(21px, 2vw, 28px)/1.12 var(--astral-display); }
+.astral-shell .empty-mini { min-height: 68px; color: var(--nt-muted); }
+.astral-shell .home-page .empty-mini { padding-inline: 0; text-align: start; justify-items: start; }
+.astral-section-link { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--astral-gold); text-align: end; }
+.astral-section-link:hover { text-decoration: underline; }
+.astral-shell .home-resume { border-inline-start: 2px solid var(--astral-gold); }
+
+/* Player showcase and settings */
+.astral-profile .profile-banner {
+  min-height: 310px;
+  display: grid;
+  align-content: space-between;
+  gap: 22px;
+  padding: clamp(18px, 3vw, 46px);
+  border: 1px solid var(--art-line);
+  border-radius: 13px 13px 0 0;
+  background:
+    linear-gradient(90deg, #0b1710fa, #0b1710ad 55%, #0b171044),
+    linear-gradient(0deg, #0b1710e0, transparent 52%),
+    url('/astral-table.webp') 63% 43% / cover no-repeat #131f17;
+}
+.profile-banner__top, .profile-banner__identity, .profile-banner__level { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.profile-banner__top { justify-content: space-between; }
+.profile-banner__identity { align-items: end; }
+.profile-banner__identity > div { min-width: 0; }
+.astral-shell .profile-banner__identity .avatar { width: clamp(59px, 7vw, 100px); height: auto; aspect-ratio: 1; flex: none; border: 2px solid var(--profile-accent); border-radius: 15px; background: #131f17; color: var(--art-ink); font: 400 32px/1 var(--astral-display); }
+.profile-banner h1 { margin: 0; color: var(--art-ink); font: 400 clamp(37px, 6vw, 84px)/.94 var(--astral-display); letter-spacing: -.05em; overflow-wrap: anywhere; }
+.profile-banner__identity p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.profile-banner__level { max-width: 460px; }
+.profile-banner__level > div:last-child { flex: 1; min-width: 0; }
+.profile-banner__level label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--art-ink); }
+.profile-banner__level label span { color: var(--art-muted); }
+.profile-level-medal { display: grid; place-content: center; flex: none; width: 58px; height: 58px; border: 1px solid var(--astral-gold); border-radius: 50%; background: #121e17; color: var(--astral-gold); text-align: center; }
+.astral-shell .profile-level-medal small { font: 10px ui-monospace, monospace; letter-spacing: .12em; }
+.profile-level-medal strong { font: 26px/1 var(--astral-display); }
+.profile-banner progress { display: block; width: 100%; height: 6px; margin-top: 7px; overflow: hidden; border: 0; border-radius: 9px; appearance: none; color: var(--profile-accent); background: #f9ead238; }
+.profile-banner progress::-webkit-progress-bar { background: #f9ead238; }
+.profile-banner progress::-webkit-progress-value { background: linear-gradient(90deg, var(--astral-gold), var(--profile-accent)); border-radius: 9px; }
+.profile-banner progress::-moz-progress-bar { background: var(--profile-accent); }
+.profile-record { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)) minmax(0,1.3fr); margin: 0; border: 1px solid var(--nt-line); border-top: 0; border-radius: 0 0 13px 13px; background: var(--nt-surface); }
+.profile-record > div { min-width: 0; padding: clamp(12px, 2vw, 22px); }
+.profile-record > div + div { border-inline-start: 1px solid var(--nt-line); }
+.profile-record dt { display: flex; align-items: center; gap: 7px; color: var(--nt-muted); font-size: 13px; }
+.profile-record dt svg { flex: none; color: var(--astral-gold); }
+.profile-record dd { margin: 8px 0 0; font: 400 36px/1 var(--astral-display); }
+.profile-record dd:has(.league-badge) { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font: inherit; color: var(--nt-muted); }
+.astral-profile .profile-customization, .astral-profile .account-security { margin-top: 16px; padding: clamp(16px, 2.5vw, 34px); border-radius: 12px; }
+.astral-profile .account-security > header { padding: 0 0 18px; justify-content: space-between; color: var(--astral-gold); background: none; }
+.astral-profile :is(.profile-customization,.account-security) h2 { margin: 5px 0; color: var(--nt-text); font: 400 clamp(29px, 4vw, 46px)/1 var(--astral-display); letter-spacing: -.035em; }
+.astral-profile .profile-settings-grid { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: clamp(18px, 4vw, 56px); }
+.astral-profile .profile-fields { align-content: start; }
+.astral-profile .profile-fields h3 { margin: 0; color: var(--nt-text); font-size: 17px; }
+.astral-profile :is(.profile-fields label,.theme-picker legend) { color: var(--nt-text); }
+.astral-profile :is(.profile-fields input,.profile-fields textarea,.security-row input) { background: var(--nt-bg); min-width: 0; }
+.astral-profile .accent-picker { padding: 8px 12px; border: 1px solid var(--nt-line); border-radius: 8px; }
+.astral-profile .accent-picker input { width: 40px; min-height: 40px; }
+.astral-profile .theme-picker button { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; min-height: 66px; width: 100%; padding: 10px; border: 1px solid var(--nt-line); background: var(--nt-bg); color: var(--nt-text); }
+.astral-profile .theme-picker button.is-selected { border-color: var(--astral-gold); background: var(--nt-raised); }
+.astral-profile .theme-picker button svg { color: var(--astral-gold); }
+.astral-profile .profile-photo { display: flex; flex-wrap: wrap; gap: 8px; }
+.astral-profile .profile-photo label { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.astral-profile .profile-photo label:focus-within { outline: 2px solid var(--astral-gold); outline-offset: 3px; }
+.astral-profile .profile-photo input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.astral-profile .profile-customization footer { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 9px; }
+.astral-profile .profile-customization footer > button { margin-inline-start: auto; }
+.security-disclosure { border-bottom: 1px solid var(--nt-line); }
+.security-disclosure summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 13px; padding: 13px 2px; list-style: none; cursor: pointer; }
+.security-disclosure summary::-webkit-details-marker { display: none; }
+.security-disclosure summary > span:nth-child(2) { display: grid; gap: 2px; }
+.security-disclosure summary small, .security-id { color: var(--nt-muted); }
+.security-disclosure summary > svg { color: var(--astral-gold); transition: transform .2s; }
+.security-disclosure[open] summary > svg { transform: rotate(180deg); }
+.astral-profile .security-row__icon { color: var(--astral-gold); background: var(--nt-raised); border-color: var(--nt-line); }
+.astral-profile .security-row { grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: end; padding: 2px 0 16px 55px; }
+.astral-profile .security-row__fields { grid-column: 1; grid-template-columns: repeat(2, minmax(0,1fr)); }
+.astral-profile .security-row__fields--three { grid-template-columns: repeat(3, minmax(0,1fr)); }
+.astral-profile .security-row > button { grid-column: 2; }
+.astral-profile .security-row input { width: 100%; min-height: 46px; padding: 8px; }
+.astral-profile .security-row__hint { grid-column: 1 / -1; }
+.astral-profile .account-security > :is(.inline-error,.profile-saved), .security-id { display: block; margin-top: 12px; overflow-wrap: anywhere; }
+.astral-profile .profile-saved { color: var(--astral-gold); font-weight: 650; }
+.astral-profile .fan-content-notice { color: var(--nt-muted); }
+
+/* One-time card setup */
+.card-download-backdrop .card-download-modal {
+  width: min(650px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: clamp(18px, 4vw, 44px);
+  background: linear-gradient(180deg, var(--nt-raised), var(--nt-surface) 58%);
+  border-color: var(--nt-line);
+}
+.card-download-backdrop .card-download-modal h2 { font: 400 clamp(31px, 4.4vw, 44px)/1.05 var(--astral-display); }
+.card-download-backdrop .card-download-modal > p { color: var(--nt-muted); }
+.card-download-backdrop .card-download-modal .kicker, .card-download-backdrop .card-download-icon, .card-download-backdrop .card-download-benefits svg { color: var(--astral-gold); }
+.card-download-backdrop .card-download-modal footer { flex-wrap: wrap; }
+
+@media (max-width: 1100px) {
+  .platform-shell.astral-shell { grid-template-columns: 70px minmax(0, 1fr); }
+  .astral-shell .app-sidebar .brand-lockup { padding-inline: 0; }
+  .astral-shell button.sidebar-account { display: grid; grid-template-columns: 1fr; justify-items: center; padding: 4px; }
+  .astral-profile .security-row { gap: 9px; }
+  .astral-profile .security-row { grid-template-columns: minmax(0,1fr); }
+  .astral-profile .security-row > button { grid-column: 1; justify-self: start; }
+}
+@media (max-width: 780px) {
+  .auth-screen.nova-auth { grid-template-columns: minmax(0,1fr); }
+  .nova-auth .auth-story { min-height: 290px; gap: 14px; padding: 22px; border-right: 0; background-position: 64% 42%; }
+  .nova-auth .auth-story h1 { margin: 8px 0; font-size: clamp(36px, 7vw, 68px); }
+  .nova-auth .auth-story .brand-lockup img { width: 36px; height: 36px; }
+  .nova-auth .auth-panel { padding: 16px 16px 36px; }
+  .hero-caption { display: none; }
+  .astral-shell .home-hero { background-position: 62% center; }
+}
+@media (max-width: 640px) {
+  .platform-shell.astral-shell { grid-template-columns: minmax(0,1fr); }
+  .astral-shell .app-sidebar { position: static; height: auto; display: grid; grid-template-columns: 1fr auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--nt-line); gap: 6px; }
+  .astral-shell .app-sidebar .brand-lockup { justify-content: start; padding: 0; margin: 0; border: 0; }
+  .astral-shell .app-sidebar .brand-lockup strong { display: block; }
+  .astral-shell .app-sidebar nav { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; justify-content: space-around; gap: 4px; }
+  .astral-shell .app-sidebar nav button { width: 42px; min-height: 44px; padding: 0; }
+  .astral-shell button.sidebar-account { grid-column: 2; grid-row: 1; width: auto; }
+  .astral-shell .platform-topbar { height: 46px; }
+  .astral-shell .home-hero { min-height: 350px; padding: 18px; background-position: 59% center; }
+  .astral-shell .home-hero h1 { font-size: clamp(39px, 9.7vw, 61px); }
+  .astral-shell .home-hero :is(.primary-button,.secondary-button) { padding-inline: 11px; }
+  .home-destinations { grid-template-columns: 1fr; }
+  .astral-shell .home-grid { grid-template: "tables" "friends" "decks" "invites" "league" / minmax(0,1fr); }
+  .astral-shell .quick-join form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; }
+  .astral-shell .quick-join input { width: 100%; min-width: 0; }
+  .astral-shell .quick-join form button { grid-column: 1 / -1; justify-content: center; }
+  .astral-shell .profile-record { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .profile-record > div:nth-child(n+3) { border-top: 1px solid var(--nt-line); }
+  .profile-record > div:nth-child(3) { border-inline-start: 0; }
+  .astral-profile .profile-settings-grid, .astral-profile .security-row__fields { grid-template-columns: minmax(0,1fr); }
+  .astral-profile .security-row { padding-inline-start: 0; }
+  .card-download-backdrop .card-download-benefits { grid-template-columns: minmax(0,1fr); gap: 6px; margin-block: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nova-auth .auth-story__copy, .nova-auth .auth-panel__inner, .astral-shell :is(.home-hero__copy,.profile-banner__identity,.page-heading) {
+    animation: astral-reveal .52s var(--astral-ease) both;
+  }
+  .nova-auth .auth-panel__inner { animation-delay: .08s; }
+  @keyframes astral-reveal { from { opacity: 0; transform: translateY(12px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .astral-shell *, .nova-auth * { transition: none !important; }
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NovaTable Playtest",
+  "mainBinaryName": "novatable-playtest-build",
+  "identifier": "app.novatable.playtest",
+  "app": {
+    "windows": [
+      {
+        "title": "NovaTable Playtest",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 980,
+        "minHeight": 640,
+        "maximized": true,
+        "backgroundColor": "#080b0f"
+      }
+    ]
+  },
+  "bundle": { "createUpdaterArtifacts": false },
+  "plugins": { "updater": { "endpoints": [] } }
+}

@@ -1,6 +1,17 @@
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const glow = document.querySelector(".cursor-light");
 const meter = document.querySelector(".scroll-meter");
+document.documentElement.classList.add("js-ready");
+
+fetch("/updates/latest.json", { cache: "no-store" }).then((response) => {
+  if (!response.ok) throw new Error("Release unavailable");
+  return response.json();
+}).then((release) => {
+  if (!/^\d+\.\d+\.\d+$/.test(release.version)) return;
+  document.querySelectorAll(".download small").forEach((element) => { element.textContent = `v${release.version}`; });
+  const label = document.querySelector(".release-card header b");
+  if (label) label.textContent = `v${release.version} · WINDOWS x64`;
+}).catch(() => { /* The direct download remains available without release metadata. */ });
 
 addEventListener("pointermove", (event) => {
   glow?.style.setProperty("--x", `${event.clientX}px`); glow?.style.setProperty("--y", `${event.clientY}px`);

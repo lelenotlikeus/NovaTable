@@ -3,15 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#080b0f" />
+    <meta name="theme-color" content="#0a100e" />
+    <link rel="icon" type="image/svg+xml" href="/novatable-logo.svg" />
     <meta
       name="description"
       content="NovaTable — a modern, open virtual tabletop for card games."
     />
     <title>NovaTable</title>
+    <style>
+      body { margin: 0; }
+      .nova-boot { position: fixed; inset: 0; display: grid; align-items: center; box-sizing: border-box; padding: clamp(24px, 8vw, 128px); overflow: auto; color: #f8f0dc; background: linear-gradient(90deg,#0a120fee, #0a120f94 48%, #0a120f33), #0a100e url('/astral-table.webp') 67% center / cover no-repeat; font-family: system-ui, sans-serif; }
+      .nova-boot__brand { display: flex; align-items: center; gap: 12px; color: #e5c785; letter-spacing: .2em; font-size: .76rem; text-transform: uppercase; }
+      .nova-boot__brand img { width: 52px; height: 52px; }
+      .nova-boot h1 { margin: 20px 0 12px; font: 400 clamp(56px, 9vw, 120px)/.95 Georgia, serif; letter-spacing: -.065em; }
+      .nova-boot p { color: #dbdecb; font-size: .875rem; }
+      .nova-boot__track { width: min(236px, 100%); height: 2px; overflow: hidden; margin-top: 26px; background: #e5c78544; }
+      .nova-boot__track::before { display: block; width: 35%; height: 100%; background: #e5c785; content: ""; animation: nova-boot-sweep 1.7s ease-in-out infinite; }
+      @keyframes nova-boot-sweep { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+      @media (prefers-reduced-motion: reduce) { .nova-boot__track::before { animation: none; } }
+      @media (max-width: 650px) { .nova-boot { align-items: end; padding-bottom: 14dvh; background-position: 65% center; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="nova-boot" aria-label="NovaTable startup">
+        <div>
+          <span class="nova-boot__brand"><img src="/novatable-logo.svg" alt="" /> The Astral Table</span>
+          <h1>NovaTable</h1>
+          <p role="status">Opening NovaTable…</p>
+          <div class="nova-boot__track" aria-hidden="true"></div>
+        </div>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

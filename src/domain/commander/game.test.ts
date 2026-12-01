@@ -12,6 +12,23 @@ const players: GameSetupPlayer[] = ["You", "Mira", "Orin", "Nia"].map((name, ind
 }));
 
 describe("Commander game event reducer", () => {
+  it("preserves attachments during positioning and untaps the controller's permanents", () => {
+    let state = createCommanderGame(players);
+    const a = "p0-card-0", b = "p0-card-1";
+    for (const cardId of [a, b]) state = commanderGameReducer(state, { type: "MOVE_CARD", cardId, zone: "battlefield" });
+    state = commanderGameReducer(state, { type: "ATTACH_CARD", cardId: a, targetCardId: b });
+    state = commanderGameReducer(state, { type: "MOVE_CARD", cardId: b, zone: "battlefield", x: 75, y: 35 });
+    expect(state.cards[a].attachedTo).toBe(b);
+    expect(commanderGameReducer(state, { type: "ATTACH_CARD", cardId: b, targetCardId: a })).toBe(state);
+    state = commanderGameReducer(state, { type: "CHANGE_CONTROLLER", cardId: b, playerId: "p1" });
+    state = commanderGameReducer(state, { type: "TAP_CARD", cardId: b });
+    state = commanderGameReducer(state, { type: "UNTAP_ALL", playerId: "p0" });
+    expect(state.cards[b].tapped).toBe(true);
+    state = commanderGameReducer(state, { type: "UNTAP_ALL", playerId: "p1" });
+    expect(state.cards[b].tapped).toBe(false);
+    state = commanderGameReducer(state, { type: "MOVE_CARD", cardId: b, zone: "graveyard" });
+    expect(state.cards[a].attachedTo).toBeNull();
+  });
   it("creates a four-player 40-life game and supports core tabletop actions", () => {
     let state = createCommanderGame(players, 40);
     expect(Object.values(state.players).map((player) => player.life)).toEqual([40, 40, 40, 40]);

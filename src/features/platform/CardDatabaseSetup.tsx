@@ -35,7 +35,7 @@ export function CardDatabaseSetup({ onComplete, onDismiss }: { onComplete: () =>
         <span><Image size={18} /><strong>Real card artwork</strong><small>Artwork loads from its catalog URL when shown</small></span>
         <span><Check size={18} /><strong>Download once</strong><small>NovaTable remembers the installed version</small></span>
       </div>
-      {downloading && <div className="card-download-progress"><div><span style={{ width: `${progress}%` }} /></div><strong>{progress}%</strong><p>{message}</p></div>}
+      {downloading && <div className="card-download-progress"><div role="progressbar" aria-label="Card library installation" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><span style={{ width: `${progress}%` }} /></div><strong aria-hidden="true">{progress}%</strong><p role="status">{message}</p></div>}
       {error && <div className="inline-error" role="alert">{error}</div>}
       <footer>
         <button className="secondary-button" onClick={onDismiss} disabled={downloading}>Not now</button>

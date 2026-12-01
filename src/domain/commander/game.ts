@@ -7,6 +7,7 @@ import {
   type CommanderZone,
   type GameSetupPlayer
 } from "./types";
+import { assistedCard, resolveEffects } from "./resolver";
 
 const palettes = [
   ["#284d78", "#72c7f2"], ["#4f2b65", "#cb78ee"],
@@ -31,7 +32,7 @@ function expandedLibrary(player: GameSetupPlayer) {
   const cards = player.cards.flatMap((entry) => Array.from({ length: entry.quantity }, () => ({ name: entry.name, manaCost: entry.manaCost ?? "" })));
   const commanderIndex = cards.findIndex((card) => card.name.toLowerCase() === player.commander.toLowerCase());
   if (commanderIndex >= 0) cards.splice(commanderIndex, 1);
-  return cards.slice(0, 99);
+  return cards.slice(0, player.commander ? 99 : 100);
 }
 
 function deckManaColors(player: GameSetupPlayer) {
@@ -88,6 +89,18 @@ function playerName(state: CommanderGameState, id: string) {
   return state.players[id]?.name ?? "Player";
 }
 
+function resetPriority(state: CommanderGameState): CommanderGameState {
+  const participants = state.playerOrder.filter((id) => !id.startsWith("bot-"));
+  const index = state.playerOrder.indexOf(state.activePlayerId);
+  const first = [...state.playerOrder.slice(index), ...state.playerOrder.slice(0, index)].find((id) => participants.includes(id));
+  return { ...state, priorityPasses: 0, priorityPlayerId: state.resolutionStack.length ? first ?? null : null };
+}
+
+function queueResolution(state: CommanderGameState, sourceId: string, controllerId: string, kind: "spell" | "trigger", automatic: boolean, label: string) {
+  return resetPriority({ ...state, nextResolutionId: state.nextResolutionId + 1,
+    resolutionStack: [...state.resolutionStack, { id: state.nextResolutionId, sourceId, cardName: state.cards[sourceId].name, controllerId, kind, automatic, label }] });
+}
+
 function controllerAnnotation(annotation: string, ownerName: string, controlledByOther: boolean) {
   const marker = `Carta di ${ownerName}`;
   const note = annotation === marker ? "" : annotation.startsWith(`${marker} · `) ? annotation.slice(marker.length + 3) : annotation;
@@ -108,11 +121,11 @@ function draw(state: CommanderGameState, playerId: string, count: number) {
 }
 
 export function createCommanderGame(players: GameSetupPlayer[], startingLife = 40, seed = 0): CommanderGameState {
-  if (players.length !== 4) throw new Error("Commander games require four players in this milestone.");
+  if (players.length !== 4 && players.length !== 2) throw new Error("Tables require two or four players.");
   const cards: Record<string, CommanderCardState> = {};
   const gamePlayers = Object.fromEntries(players.map((player, playerIndex) => {
     const commanderId = `${player.id}-commander`;
-    cards[commanderId] = {
+    if (player.commander) cards[commanderId] = {
       id: commanderId, ownerId: player.id, controllerId: player.id, name: player.commander, manaCost: player.commanderManaCost ?? "", zone: "commander", order: 0,
       tapped: false, faceDown: false, counters: 0, namedCounters: {}, power: null, toughness: null, powerModifier: 0, toughnessModifier: 0,
       token: false, revealed: true, annotation: "", attachedTo: null, battlefieldX: null, battlefieldY: null,
@@ -131,7 +144,7 @@ export function createCommanderGame(players: GameSetupPlayer[], startingLife = 4
       };
     });
     return [player.id, {
-      id: player.id, name: player.name, avatar: player.avatar, avatarImage: player.avatarImage, accentColor: player.accentColor, commanderCardId: commanderId,
+      id: player.id, name: player.name, avatar: player.avatar, avatarImage: player.avatarImage, accentColor: player.accentColor, commanderCardId: player.commander ? commanderId : "",
       life: startingLife, poison: 0, commanderTax: 0, manaColors: deckManaColors(player), manaPool: { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 },
       commanderDamage: Object.fromEntries(players.filter((other) => other.id !== player.id).map((other) => [other.id, 0])),
       local: player.local
@@ -141,7 +154,8 @@ export function createCommanderGame(players: GameSetupPlayer[], startingLife = 4
     localPlayerId: players.find((player) => player.local)?.id ?? players[0].id,
     playerOrder: players.map((player) => player.id), activePlayerId: players[0].id,
     turn: 1, phase: "untap", players: gamePlayers, cards, arrows: [], selectedCardId: null,
-    log: [{ id: 1, message: "Commander game started", playerId: null }], nextLogId: 2
+    resolutionStack: [], priorityPlayerId: null, priorityPasses: 0, nextResolutionId: 1, assistanceEnabled: true,
+    log: [{ id: 1, message: players.length === 2 ? "Vintage Cube duel started" : "Commander game started", playerId: null }], nextLogId: 2
   };
   if (seed) players.forEach((player, index) => { state = { ...state, cards: reorderLibrary(state.cards, player.id, seed + index * 2654435761) }; });
   return state;
@@ -149,6 +163,34 @@ export function createCommanderGame(players: GameSetupPlayer[], startingLife = 4
 
 export function commanderGameReducer(state: CommanderGameState, action: CommanderGameAction): CommanderGameState {
   switch (action.type) {
+    case "QUEUE_MANUAL_TRIGGER": {
+      const card = state.cards[action.cardId]; const label = action.label.trim().slice(0, 160);
+      if (!card || !label) return state;
+      return queueResolution(state, card.id, card.controllerId, "trigger", false, `${card.name} · ${label}`);
+    }
+    case "SET_ASSISTANCE":
+      return { ...state, assistanceEnabled: action.enabled, resolutionStack: state.resolutionStack.map((item) => ({ ...item, automatic: action.enabled ? item.automatic : false })) };
+    case "PASS_PRIORITY": {
+      const item = state.resolutionStack.at(-1);
+      if (!item || item.id !== action.itemId || state.priorityPlayerId !== action.playerId) return state;
+      const participants = state.playerOrder.filter((id) => !id.startsWith("bot-"));
+      if (state.priorityPasses + 1 < participants.length) return { ...state, priorityPasses: state.priorityPasses + 1,
+        priorityPlayerId: participants[(participants.indexOf(action.playerId) + 1) % participants.length] };
+      let next: CommanderGameState = { ...state, resolutionStack: state.resolutionStack.slice(0, -1), priorityPasses: 0, priorityPlayerId: null };
+      const spec = assistedCard(item.cardName);
+      if (spec && item.automatic) {
+        next = resolveEffects(next, item, spec, commanderGameReducer);
+        if (item.kind === "spell" && next.cards[item.sourceId]?.zone === "stack") next = commanderGameReducer(next, { type: "MOVE_CARD", cardId: item.sourceId, zone: spec.permanent ? "battlefield" : "graveyard" });
+      }
+      return resetPriority(log(next, `${item.label} — ${item.automatic ? "resolved" : "priority passed; apply effects and move the card manually"}`, item.controllerId));
+    }
+    case "COUNTER_STACK_ITEM": {
+      const item = state.resolutionStack.find((candidate) => candidate.id === action.itemId);
+      if (!item || !state.players[action.playerId]) return state;
+      let next = resetPriority({ ...state, resolutionStack: state.resolutionStack.filter((candidate) => candidate.id !== item.id) });
+      if (item.kind === "spell" && next.cards[item.sourceId]?.zone === "stack") next = commanderGameReducer(next, { type: "MOVE_CARD", cardId: item.sourceId, zone: "graveyard" });
+      return log(next, `${item.label} countered`, action.playerId);
+    }
     case "ADD_ARROW": return { ...state, arrows: [...state.arrows.filter((arrow) => arrow.id !== action.arrow.id), action.arrow] };
     case "REMOVE_ARROW": return { ...state, arrows: state.arrows.filter((arrow) => arrow.id !== action.arrowId) };
     case "CLEAR_ARROWS": return { ...state, arrows: [] };
@@ -184,7 +226,7 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
         ? action.placement === "top" ? zoneEdge(state.cards, card.ownerId, "library", "min") - 1 : zoneEdge(state.cards, card.ownerId, "library", "max") + 1
         : zoneEdge(state.cards, card.ownerId, action.zone, "max") + 1;
       const cards = Object.fromEntries(Object.entries(state.cards).map(([id, candidate]) => [id,
-        candidate.attachedTo === card.id ? { ...candidate, attachedTo: null } : candidate]));
+        candidate.attachedTo === card.id && action.zone !== "battlefield" ? { ...candidate, attachedTo: null } : candidate]));
       if (card.token && action.zone !== "battlefield") {
         delete cards[card.id];
         return { ...state, selectedCardId: null, cards, arrows: state.arrows.filter((arrow) =>
@@ -206,7 +248,11 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
         zIndex: action.zone === "battlefield" ? action.zIndex ?? card.zIndex : 0,
         transformed: action.zone === "battlefield" ? card.transformed : false
       };
-      const next = paysMana ? spendMana({ ...state, selectedCardId: null, cards }, card.ownerId, manaCost) : { ...state, selectedCardId: null, cards };
+      let next = paysMana ? spendMana({ ...state, selectedCardId: null, cards }, card.ownerId, manaCost) : { ...state, selectedCardId: null, cards };
+      if (card.zone === "stack" && action.zone !== "stack") next = resetPriority({ ...next, resolutionStack: next.resolutionStack.filter((item) => item.kind !== "spell" || item.sourceId !== card.id) });
+      const spec = assistedCard(card.name);
+      if (action.zone === "stack" && card.zone !== "stack") next = queueResolution(next, card.id, card.controllerId, "spell", state.assistanceEnabled && Boolean(spec), card.name);
+      if (state.assistanceEnabled && action.zone === "battlefield" && card.zone !== "battlefield" && spec?.permanent && spec.effects.length && !card.faceDown) next = queueResolution(next, card.id, card.controllerId, "trigger", true, `${card.name} · enters`);
       return action.zone === "battlefield" || action.zone === card.zone
         ? next
         : log(next, `${card.name} moved to ${action.zone}`, card.ownerId);
@@ -240,7 +286,7 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
     }
     case "UNTAP_ALL": {
       const cards = Object.fromEntries(Object.entries(state.cards).map(([id, card]) => [id,
-        card.ownerId === action.playerId && card.zone === "battlefield" ? { ...card, tapped: false, rotation: 0 } : card]));
+        card.controllerId === action.playerId && card.zone === "battlefield" ? { ...card, tapped: false, rotation: 0 } : card]));
       return { ...state, cards };
     }
     case "ADD_COUNTER": {
@@ -286,7 +332,7 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
     }
     case "CLONE_CARD": {
       const card = state.cards[action.cardId]; if (!card) return state;
-      const id = `copy-${state.nextLogId}-${card.id}`;
+      const id = action.copyId ?? `copy-${state.nextLogId}-${card.id}`;
       const clone: CommanderCardState = { ...card, id, token: true, tapped: false, faceDown: false, counters: 0, namedCounters: {}, annotation: "", attachedTo: null,
         order: zoneEdge(state.cards, card.ownerId, card.zone, "max") + 1,
         battlefieldX: card.zone === "battlefield" ? Math.min(94, (card.battlefieldX ?? 50) + 5) : null,
@@ -297,7 +343,12 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
     case "ATTACH_CARD": {
       const card = state.cards[action.cardId];
       const target = action.targetCardId ? state.cards[action.targetCardId] : null;
-      if (!card || (action.targetCardId && (!target || target.zone !== "battlefield"))) return state;
+      if (!card || card.zone !== "battlefield" || target?.id === card.id || (action.targetCardId && (!target || target.zone !== "battlefield"))) return state;
+      const visited = new Set([card.id]);
+      for (let ancestor = target; ancestor; ancestor = ancestor.attachedTo ? state.cards[ancestor.attachedTo] : null) {
+        if (visited.has(ancestor.id)) return state;
+        visited.add(ancestor.id);
+      }
       return log({ ...state, cards: { ...state.cards, [card.id]: { ...card, attachedTo: action.targetCardId } } },
         action.targetCardId ? `${card.name} attached to ${target!.name}` : `${card.name} unattached`, card.ownerId);
     }
@@ -314,7 +365,7 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
       const cards = { ...state.cards };
       const firstOrder = zoneEdge(cards, action.playerId, "battlefield", "max") + 1;
       for (let index = 0; index < count; index++) {
-        const cardId = `token-${state.nextLogId}-${action.playerId}-${index}`;
+        const cardId = action.idPrefix ? `${action.idPrefix}-${index}` : `token-${state.nextLogId}-${action.playerId}-${index}`;
         cards[cardId] = {
           id: cardId, ownerId: action.playerId, controllerId: action.playerId, name, manaCost: "", zone: "battlefield", order: firstOrder + index,
           tapped: false, faceDown: false, counters: Math.max(0, action.counters ?? 0), namedCounters: {}, power, toughness, powerModifier: 0, toughnessModifier: 0,
@@ -360,14 +411,17 @@ export function commanderGameReducer(state: CommanderGameState, action: Commande
       return text ? log(state, `${playerName(state, action.playerId)}: ${text}`, action.playerId) : state;
     }
     case "SET_PHASE":
+      if (state.resolutionStack.length) return state;
       return { ...state, phase: action.phase };
     case "NEXT_PHASE": {
+      if (state.resolutionStack.length) return state;
       const index = commanderPhases.indexOf(state.phase);
       if (index === commanderPhases.length - 1) return commanderGameReducer(state, { type: "NEXT_TURN" });
       const phase = commanderPhases[index + 1];
       return { ...state, phase };
     }
     case "NEXT_TURN": {
+      if (state.resolutionStack.length) return state;
       const index = state.playerOrder.indexOf(state.activePlayerId);
       const activePlayerId = state.playerOrder[(index + 1) % state.playerOrder.length];
       return log({ ...state, activePlayerId, turn: state.turn + 1, phase: "untap" }, `Turn ${state.turn + 1}: ${playerName(state, activePlayerId)}`, activePlayerId);

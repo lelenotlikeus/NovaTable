@@ -1,0 +1,15 @@
+getnovatable.com, novatable.34.63.228.251.sslip.io {
+	header X-Content-Type-Options nosniff
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:4747
+	}
+
+	handle {
+		header /updates/latest.json Cache-Control "no-store"
+		header /downloads/NovaTable-latest_x64-setup.exe Cache-Control "no-store"
+		root * /opt/novatable/public
+		encode gzip
+		file_server
+	}
+}

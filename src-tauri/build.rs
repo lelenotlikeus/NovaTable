@@ -8,5 +8,6 @@ fn main() {
         .expect("Cockatrice compatibility schema should compile");
 
     println!("cargo:rerun-if-changed=proto/cockatrice_wire.proto");
+    println!("cargo:rerun-if-changed=icons");
     tauri_build::build()
 }

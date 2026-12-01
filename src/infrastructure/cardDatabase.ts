@@ -3,6 +3,7 @@ const DATABASE_VERSION = 1;
 const STORE_NAME = "cards";
 const STATUS_KEY = "novatable.cards.installed.v2";
 const ARTWORK_KEY = "novatable.card-artwork.v1";
+const STOCK_ARTWORK_REVISION = 1;
 const BULK_ENDPOINT = "https://api.scryfall.com/bulk-data";
 
 export interface CardRecord {
@@ -23,6 +24,7 @@ export interface CardRecord {
   collectorNumber?: string;
   releasedAt?: string;
   artist?: string;
+  stockArtwork?: boolean;
 }
 
 export interface CardPrinting extends CardRecord {
@@ -48,6 +50,11 @@ interface ScryfallCard {
   collector_number?: string;
   released_at?: string;
   artist?: string;
+  layout?: string;
+  textless?: boolean;
+  full_art?: boolean;
+  border_color?: string;
+  frame_effects?: string[];
   image_uris?: { normal?: string; large?: string };
   card_faces?: Array<{
     name?: string;
@@ -75,16 +82,26 @@ interface BulkList {
 
 const memoryCache = new Map<string, CardRecord | null>();
 const pendingLookups = new Map<string, Promise<CardRecord | null>>();
+let catalogRefresh: Promise<number> | undefined;
+let nextApiRequest = 0;
+
+async function fetchCardApi(url: string) {
+  const now = Date.now();
+  const start = Math.max(now, nextApiRequest);
+  nextApiRequest = start + 120;
+  if (start > now) await new Promise((resolve) => setTimeout(resolve, start - now));
+  return fetch(url, { headers: { Accept: "application/json;q=0.9,*/*;q=0.8" } });
+}
 
 export function isCardDatabaseInstalled() {
   return localStorage.getItem(STATUS_KEY) !== null;
 }
 
-export function cardDatabaseStatus(): { version: string; count: number } | null {
+export function cardDatabaseStatus(): { version: string; count: number; artworkRevision?: number } | null {
   const value = localStorage.getItem(STATUS_KEY);
   if (!value) return null;
   try {
-    return JSON.parse(value) as { version: string; count: number };
+    return JSON.parse(value);
   } catch {
     return null;
   }
@@ -111,6 +128,16 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+function isArtSeries(card: CardRecord) {
+  // Legacy catalog rows did not store layout, but Art Series face rows have the type "Card".
+  return /^card(?: \/\/ card)?$/i.test(card.typeLine.trim());
+}
+
+function isStockArtwork(card: ScryfallCard) {
+  return card.layout !== "art_series" && !card.full_art && !card.textless && card.border_color !== "borderless"
+    && !card.frame_effects?.some((effect) => effect === "showcase" || effect === "extendedart" || effect === "inverted");
+}
+
 export function cardRecordFromScryfall(card: ScryfallCard, requestedName = card.name): CardRecord {
   const firstFace = card.card_faces?.find((face) => face.name?.toLocaleLowerCase() === requestedName.toLocaleLowerCase()) ?? card.card_faces?.[0];
   const otherFace = card.card_faces?.find((face) => face !== firstFace);
@@ -131,8 +158,23 @@ export function cardRecordFromScryfall(card: ScryfallCard, requestedName = card.
     setName: card.set_name,
     collectorNumber: card.collector_number,
     releasedAt: card.released_at,
-    artist: card.artist
+    artist: card.artist,
+    stockArtwork: isStockArtwork(card)
   };
+}
+
+export function cardRecordsFromCatalog(cards: ScryfallCard[]) {
+  return cards.filter((card) => card.layout !== "art_series").flatMap((card) => [
+    cardRecordFromScryfall(card),
+    ...(card.card_faces ?? []).flatMap((face) => face.name ? [cardRecordFromScryfall(card, face.name)] : [])
+  ]);
+}
+
+export async function refreshStockCardCatalog() {
+  const status = cardDatabaseStatus();
+  if (import.meta.env.MODE === "test" || !status || status.artworkRevision === STOCK_ARTWORK_REVISION) return;
+  catalogRefresh ??= installCardDatabase(() => {}).finally(() => { catalogRefresh = undefined; });
+  await catalogRefresh;
 }
 
 export async function installCardDatabase(onProgress: (progress: number, message: string) => void) {
@@ -181,26 +223,24 @@ export async function installCardDatabase(onProgress: (progress: number, message
   const sourceCards = downloadUri.includes(".jsonl")
     ? text.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as ScryfallCard)
     : JSON.parse(text) as ScryfallCard[];
-  const cards = sourceCards.flatMap((card) => [
-    cardRecordFromScryfall(card),
-    ...(card.card_faces ?? []).flatMap((face) => face.name ? [cardRecordFromScryfall(card, face.name)] : [])
-  ]);
+  const cards = cardRecordsFromCatalog(sourceCards);
+  if (!cards.length) throw new Error("The card catalog is empty.");
   const database = await openDatabase();
-  const clearTransaction = database.transaction(STORE_NAME, "readwrite");
-  clearTransaction.objectStore(STORE_NAME).clear();
-  await transactionDone(clearTransaction);
-
-  const batchSize = 750;
-  for (let start = 0; start < cards.length; start += batchSize) {
+  try {
     const transaction = database.transaction(STORE_NAME, "readwrite");
     const store = transaction.objectStore(STORE_NAME);
-    for (const card of cards.slice(start, start + batchSize)) store.put(card);
-    await transactionDone(transaction);
-    onProgress(70 + Math.round(((start + batchSize) / cards.length) * 29), `Saving cards… ${Math.min(start + batchSize, cards.length).toLocaleString()} / ${cards.length.toLocaleString()}`);
+    const saved = transactionDone(transaction);
+    onProgress(75, `Saving ${cards.length.toLocaleString()} cards…`);
+    store.clear();
+    for (const card of cards) store.put(card);
+    await saved;
+  } finally {
+    database.close();
   }
-  database.close();
   memoryCache.clear();
-  localStorage.setItem(STATUS_KEY, JSON.stringify({ version: oracleCards.updated_at, count: cards.length }));
+  pendingLookups.clear();
+  localStorage.setItem(STATUS_KEY, JSON.stringify({ version: oracleCards.updated_at, count: cards.length, artworkRevision: STOCK_ARTWORK_REVISION }));
+  window.dispatchEvent(new Event("novatable:card-catalog-changed"));
   onProgress(100, `${cards.length.toLocaleString()} cards are ready.`);
   return cards.length;
 }
@@ -208,13 +248,15 @@ export async function installCardDatabase(onProgress: (progress: number, message
 export async function getCardByName(name: string): Promise<CardRecord | null> {
   const key = name.toLocaleLowerCase();
   const preferred = artworkPreferences()[key];
-  if (preferred) return withLargeArtwork(preferred);
+  if (preferred && !isArtSeries(preferred)) return withLargeArtwork(preferred);
   if (memoryCache.has(key)) return memoryCache.get(key) ?? null;
   const pending = pendingLookups.get(key);
   if (pending) return pending;
   const lookup = resolveCard(name, key).catch(() => null).then((value) => {
-    memoryCache.set(key, value);
-    pendingLookups.delete(key);
+    if (pendingLookups.get(key) === lookup) {
+      memoryCache.set(key, value);
+      pendingLookups.delete(key);
+    }
     return value;
   });
   pendingLookups.set(key, lookup);
@@ -232,7 +274,7 @@ export async function searchCardDatabase(query: string, limit = 12): Promise<Car
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor || results.length >= limit) return resolve(results);
-      results.push(cursor.value as CardRecord);
+      if (!isArtSeries(cursor.value as CardRecord)) results.push(cursor.value as CardRecord);
       cursor.continue();
     };
     request.onerror = () => reject(request.error);
@@ -242,20 +284,44 @@ export async function searchCardDatabase(query: string, limit = 12): Promise<Car
 }
 
 async function resolveCard(name: string, key: string) {
+  let value: CardRecord | undefined;
   if (isCardDatabaseInstalled()) {
     const database = await openDatabase();
-    const value = await new Promise<CardRecord | undefined>((resolve, reject) => {
+    value = await new Promise<CardRecord | undefined>((resolve, reject) => {
       const request = database.transaction(STORE_NAME).objectStore(STORE_NAME).get(key);
       request.onsuccess = () => resolve(request.result as CardRecord | undefined);
       request.onerror = () => reject(request.error);
     });
     database.close();
-    if (value?.imageUrl) return withLargeArtwork(value);
+    if (value && isArtSeries(value)) value = undefined;
+    if (value?.imageUrl && value.stockArtwork !== false) return withLargeArtwork(value);
   }
   if (import.meta.env.MODE === "test") return null;
-  const response = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`, { headers: { Accept: "application/json;q=0.9,*/*;q=0.8" } });
-  if (!response.ok) return null;
-  return cardRecordFromScryfall(await response.json() as ScryfallCard, name);
+  if (!value) {
+    const response = await fetchCardApi(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`);
+    if (!response.ok) return null;
+    const source = await response.json() as ScryfallCard;
+    if (source.layout === "art_series") return findStockArtwork(name, name);
+    value = cardRecordFromScryfall(source, name);
+    if (value.stockArtwork && value.imageUrl) return value;
+    return await findStockArtwork(source.name, name) ?? withoutArtwork(value);
+  }
+  return await findStockArtwork(name, name) ?? withoutArtwork(value);
+}
+
+function withoutArtwork(value: CardRecord): CardRecord {
+  return { ...value, imageUrl: null, otherFaceImageUrl: null };
+}
+
+async function findStockArtwork(canonical: string, name: string) {
+  const response = await fetchCardApi(printingSearchUrl(canonical, " -is:artseries -is:fullart -is:textless -is:borderless -is:showcase -is:extendedart")).catch(() => null);
+  if (!response?.ok) return null;
+  const page = await response.json() as ScryfallList;
+  return page.data.filter(isStockArtwork).map((source) => cardRecordFromScryfall(source, name)).find((record) => record.imageUrl) ?? null;
+}
+
+function printingSearchUrl(name: string, filters = "") {
+  return `https://api.scryfall.com/cards/search?order=released&unique=prints&q=${encodeURIComponent(`!"${name.replaceAll('"', '\\"')}"${filters}`)}`;
 }
 
 function withLargeArtwork<T extends CardRecord>(card: T): T {
@@ -265,13 +331,14 @@ function withLargeArtwork<T extends CardRecord>(card: T): T {
 }
 
 export async function getCardPrintings(name: string): Promise<CardPrinting[]> {
-  let url: string | undefined = `https://api.scryfall.com/cards/search?order=released&unique=prints&q=${encodeURIComponent(`!\"${name}\"`)}`;
+  let url: string | undefined = printingSearchUrl(name, " -is:artseries");
   const cards: CardPrinting[] = [];
-  while (url && cards.length < 500) {
-    const response = await fetch(url, { headers: { Accept: "application/json;q=0.9,*/*;q=0.8" } });
+  while (url) {
+    const response = await fetchCardApi(url);
     if (!response.ok) throw new Error(response.status === 404 ? "No printings found for this card." : `Artwork request failed (${response.status}).`);
     const page = await response.json() as ScryfallList;
     for (const source of page.data) {
+      if (source.layout === "art_series") continue;
       const card = cardRecordFromScryfall(source, name);
       if (card.imageUrl && source.id && source.set && source.set_name) cards.push({
         ...card,
@@ -294,7 +361,6 @@ export function setPreferredCardPrinting(name: string, printing: CardPrinting | 
   if (printing) preferences[key] = printing;
   else delete preferences[key];
   localStorage.setItem(ARTWORK_KEY, JSON.stringify(preferences));
-  memoryCache.delete(key);
   window.dispatchEvent(new CustomEvent("novatable:artwork-changed", { detail: key }));
 }
 
