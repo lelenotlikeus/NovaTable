@@ -110,11 +110,13 @@ public final class NovaForge {
                                Integer attachedTo, Boolean prepared, Boolean land) {}
     private record CommanderInfo(int id, String name, int tax) {}
     private record CommanderHit(int commanderId, String owner, String name, int damage) {}
+    private record DungeonProgress(String name, String room) {}
     private record PublicSeat(String id, int forgeId, int life, int handCount, int libraryCount, Map<String, Integer> mana,
                               Map<String, Integer> counters,
                               List<VisibleCard> battlefield, List<VisibleCard> graveyard,
                               List<VisibleCard> exile, List<VisibleCard> command,
-                              List<CommanderInfo> commanders, List<CommanderHit> commanderDamage) {}
+                              List<CommanderInfo> commanders, List<CommanderHit> commanderDamage,
+                              Boolean monarch, Boolean initiative, DungeonProgress dungeon) {}
     private record StackItem(int id, String source, String description) {}
     private record PublicAttack(int attacker, String defenderKind, int defender, boolean blocked, List<Integer> blockers) {}
     private record HandReveal(int id, String owner, List<String> cards) {}
@@ -249,9 +251,14 @@ public final class NovaForge {
                 damage.add(new CommanderHit(card.getId(), card.getOwner().getName(), commanderName(card), hit.getValue()));
             }
             damage.sort(Comparator.comparingInt(CommanderHit::damage).reversed().thenComparingInt(CommanderHit::commanderId));
+            var dungeon = p.getCardsIn(ZoneType.Command).stream()
+                .filter(card -> card.getType().isDungeon())
+                .map(card -> new DungeonProgress(card.getName(), card.getCurrentRoom()))
+                .findFirst().orElse(null);
             players.add(new PublicSeat(p.getName(), p.getId(), p.getLife(), p.getCardsIn(ZoneType.Hand).size(),
                 p.getCardsIn(ZoneType.Library).size(), mana, counterTotals(p), cards(p, ZoneType.Battlefield), cards(p, ZoneType.Graveyard),
-                cards(p, ZoneType.Exile), cards(p, ZoneType.Command), commanders.isEmpty() ? null : commanders, damage.isEmpty() ? null : damage));
+                cards(p, ZoneType.Exile), cards(p, ZoneType.Command), commanders.isEmpty() ? null : commanders, damage.isEmpty() ? null : damage,
+                p.isMonarch() ? true : null, p.hasInitiative() ? true : null, dungeon));
         }
         var phase = game.getPhaseHandler();
         List<StackItem> stack = new ArrayList<>();

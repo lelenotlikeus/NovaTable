@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { Archive, ArrowLeft, Check, CircleSlash, Crosshair, Layers, Shield, Sword, X, Zap } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, Check, CircleSlash, Compass, Crosshair, Crown, Layers, Map as MapIcon, Shield, Sword, Trophy, X, Zap } from "lucide-react";
 import type { GameSetupPlayer } from "../../domain/commander/types";
 import type { LeagueRank } from "../../domain/platform/types";
 import { TABLE_CLOSED_MESSAGE, TableClosedError } from "../../../shared/table-idle.mjs";
@@ -15,7 +15,19 @@ interface Card { id: number; name: string; tapped: boolean; power?: number; toug
 type CommanderInfo = { id: number; name: string; tax: number };
 type CommanderHit = { commanderId: number; owner: string; name: string; damage: number };
 const manaNames = { W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless" };
-interface Seat { id: string; forgeId?: number; life: number; handCount: number; libraryCount: number; mana?: Partial<Record<keyof typeof manaNames, number>>; counters?: Record<string, number>; battlefield: Card[]; graveyard: Card[]; exile: Card[]; command: Card[]; commanders?: CommanderInfo[]; commanderDamage?: CommanderHit[] }
+interface Seat { id: string; forgeId?: number; life: number; handCount: number; libraryCount: number; mana?: Partial<Record<keyof typeof manaNames, number>>; counters?: Record<string, number>; battlefield: Card[]; graveyard: Card[]; exile: Card[]; command: Card[]; commanders?: CommanderInfo[]; commanderDamage?: CommanderHit[]; monarch?: boolean; initiative?: boolean; dungeon?: { name: string; room?: string } }
+const reminders: Record<string, { image: string; text?: string; otherFace?: string }> = {
+  "The Monarch": {
+    image: "https://cards.scryfall.io/large/front/1/1/11608fa5-2c53-4008-ad82-555380f5e6f1.jpg",
+    text: "The monarch gets a draw trigger at the start of their end step. A creature that deals combat damage to the monarch passes the crown to its controller."
+  },
+  "The Initiative": {
+    image: "https://cards.scryfall.io/large/back/2/c/2c65185b-6cf0-451d-985e-56aa45d9a57d.jpg",
+    text: "Venture into Undercity when you take the initiative and at the start of your upkeep while you hold it. A creature that deals combat damage to you passes the initiative to its controller.",
+    otherFace: "Undercity"
+  },
+  Undercity: { image: "https://cards.scryfall.io/large/front/2/c/2c65185b-6cf0-451d-985e-56aa45d9a57d.jpg" }
+};
 type BoardAction = { label: string; run: () => void; Icon: typeof Crosshair; selected?: boolean };
 type CombatChoice = { key: string; source: number; destination?: string; remove: boolean };
 type PublicAttack = { attacker: number; defenderKind: "card" | "player"; defender: number; blocked: boolean; blockers: number[] };
@@ -46,6 +58,7 @@ const autoPassModes = {
   action: { label: "Action / End step", detail: "Pass while the stack is empty. Stop on a spell, an ability or the end step." }
 };
 type AutoPassMode = keyof typeof autoPassModes;
+type CubeSeries = { game: number; wins?: Record<string, number>; winner?: string | null; canContinue: boolean };
 
 type PreviewState =
   | { status: "connecting" | "available" | "starting" | "closed" }
@@ -57,7 +70,7 @@ const requestPath = (id: string) => `/games/${encodeURIComponent(id)}/forge`;
 export const readForge = (id: string) => remoteApi<PreviewState>(requestPath(id));
 const sendForge = (id: string, input: object) => remoteApi<PreviewState>(requestPath(id), { method: "POST", body: JSON.stringify(input) });
 
-export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview", leagueEligible, cubeSeries }: { gameId: string; players: GameSetupPlayer[]; lobbyName: string; onBack: () => void; mode?: "preview" | "cube" | "commander"; leagueEligible?: boolean; cubeSeries?: { score: string; game: number; winner?: string | null; canContinue: boolean } }) {
+export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview", leagueEligible, cubeSeries }: { gameId: string; players: GameSetupPlayer[]; lobbyName: string; onBack: () => void; mode?: "preview" | "cube" | "commander"; leagueEligible?: boolean; cubeSeries?: CubeSeries }) {
   const { openArtworkMenu, artworkOverlay } = useCardArtworkMenu();
   const preview = mode === "preview";
   const [state, setState] = useState<PreviewState>({ status: preview ? "available" : "connecting" });
@@ -79,23 +92,29 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
   const inspector = useRef<HTMLElement>(null);
   const stackPanel = useRef<HTMLElement>(null);
   const decisionPanel = useRef<HTMLElement>(null);
-  const cardActionPanel = useRef<HTMLElement>(null);
   const submitLock = useRef(false);
   const generation = useRef(0);
   const lastAutoPass = useRef<{ table: string; prompt: number } | null>(null);
   const localId = players.find((p) => p.local)?.id;
   const tableId = `${gameId}:${localId ?? ""}`;
   const name = (id: string | undefined) => players.find((p) => p.id === id)?.name ?? "Player";
-  const record = useCardRecord(focus === "Face down" ? "" : focus);
-  const otherFace = record?.otherFaceImageUrl ? record.otherFaceName : undefined;
+  const reminder = Object.hasOwn(reminders, focus) ? reminders[focus] : undefined;
+  const record = useCardRecord(focus === "Face down" || reminder?.text ? "" : focus);
+  const otherFace = reminder?.otherFace ?? (record?.otherFaceImageUrl ? record.otherFaceName : undefined);
   const previewFlipped = flippedFor === focus && Boolean(otherFace);
   const reverse = useCardRecord(previewFlipped ? otherFace ?? "" : "");
   const previewName = previewFlipped ? otherFace ?? focus : focus;
   const previewImage = focus === "Face down" ? "/magic-card-back.png"
-    : previewFlipped ? record?.otherFaceImageUrl ?? reverse?.imageUrl : record?.imageUrl;
-  const previewText = previewFlipped ? reverse?.oracleText : record?.oracleText;
+    : previewFlipped ? (reminder?.otherFace ? reminders[reminder.otherFace].image : record?.otherFaceImageUrl ?? reverse?.imageUrl)
+      : reminder?.image ?? record?.imageUrl;
+  const previewText = previewFlipped ? reverse?.oracleText : reminder?.text ?? record?.oracleText;
   function showInspector() {
     if (window.matchMedia?.("(max-width: 767px)").matches) inspector.current?.scrollIntoView?.({ block: "start" });
+  }
+  function previewReminder(cardName: string, open = false) {
+    setFocus(cardName);
+    setFlippedFor(null);
+    if (open) showInspector();
   }
   function hoverPreview(name: string, source?: HTMLElement) {
     if (name) setFocus(name);
@@ -193,10 +212,7 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
   }, [game, tableId]);
   const priority = game?.type === "priority" && game.seat === localId && !game.pending;
   const cardMenu = priority && actionCard?.table === tableId && actionCard.prompt === game.prompt ? actionCard : null;
-  useLayoutEffect(() => {
-    if (!cardMenu) return;
-    cardActionPanel.current?.querySelector("button")?.focus();
-  }, [cardMenu]);
+  const dismissCardMenu = useCallback(() => setActionCard(null), []);
   function closeCardMenu() {
     setActionCard(null);
     cardMenu?.source.focus({ preventScroll: true });
@@ -346,13 +362,16 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
   const selectAction = (key: string | undefined, name: string): BoardAction | undefined =>
     key ? { label: `Select ${name}`, run: () => choose(key), Icon: Check } : undefined;
   const renderCard = (card: Card, zone: "field" | "public" | "hand" = "field", offset?: number) => <ForgeCard key={card.id} card={card} battlefield={zone === "field"} offset={offset}
-    choices={priority ? playable(card.id) : []} labels={game?.labels} combatMarks={zone === "field" ? combatMarks.get(card.id) : undefined}
+    choices={priority ? playable(card.id) : []} labels={game?.labels} expanded={cardMenu?.id === card.id} combatMarks={zone === "field" ? combatMarks.get(card.id) : undefined}
     action={(zone === "field" ? combatCardAction(card) : undefined) ?? selectAction(pickCard(card.id), card.name)
       ?? (zone === "hand" ? undefined : targetAction(targetForCard(card.id), card.name))}
     onHover={hoverPreview}
     onArtwork={openArtworkMenu}
     onInspect={(value, open) => { setFocus(value); if (open) { setHoverCard(null); showInspector(); } }} onPlay={choose} disabled={submitting}
-    onOptions={(source) => { if (game) setActionCard({ id: card.id, name: card.name, prompt: game.prompt, table: tableId, source }); }} />;
+    onOptions={(source) => {
+      if (cardMenu?.source === source) closeCardMenu();
+      else if (game) { setAutoPass(null); setActionCard({ id: card.id, name: card.name, prompt: game.prompt, table: tableId, source }); }
+    }} />;
   const field = ordered.flatMap((seat) => seat.battlefield);
   const fieldIds = new Set(field.map((card) => card.id));
   const attachments = new Map<number, Card[]>();
@@ -394,8 +413,9 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
   const duel = ordered.length === 2;
   const loading = state.status === "connecting" || state.status === "starting" || (state.status === "available" && submitting);
   const backLabel = preview ? "Back to tabletop" : mode === "cube" ? state.status === "finished" && cubeSeries?.canContinue ? "Continue match" : "Back to bracket" : "Back to home";
-  const navigation = <header className="forge-top"><div><span className="kicker">{preview ? "Forge preview · Unranked" : mode === "cube" ? "Vintage Cube · Forge" : leagueEligible ? "Forge Commander · League" : "Forge Commander · Unranked"}</span><h1>{lobbyName}</h1></div><div className="forge-nav"><FullscreenButton />
-      <button className={!preview && state.status === "finished" ? "primary-button" : "secondary-button"} onClick={onBack}>{backLabel}</button></div></header>;
+  const formatTitle = preview ? "Forge preview · Unranked" : mode === "cube" ? "Vintage Cube · Forge" : leagueEligible ? "Forge Commander · League" : "Forge Commander · Unranked";
+  const navigation = <header className="forge-top"><div><span className="kicker">{formatTitle}</span><h1>{lobbyName}</h1></div><div className="forge-nav"><FullscreenButton />
+      <button className="secondary-button" onClick={onBack}>{backLabel}</button></div></header>;
   const notice = error && <p role="alert" className="forge-error">{error}</p>;
   const renderZones = (seat: Seat) => <div className="forge-zones" role="group" aria-label={`${name(seat.id)} zones`}>
       <ForgePile label="Library" count={seat.libraryCount} library />
@@ -435,23 +455,14 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
     }}>
     {loading && navigation}
     {(loading || game) && <ForgeEntrance progress={game ? 100 : state.status === "starting" ? 64 : 24} />}
-    {!game ? !loading && <>{navigation}{notice}<section className="forge-wait card-panel">
+    {state.status === "finished" ? <ForgeMatchResult state={state} players={players} mode={mode} lobbyName={lobbyName}
+      formatTitle={formatTitle} cubeSeries={cubeSeries} backLabel={backLabel} onBack={onBack} />
+      : !game ? !loading && <>{navigation}{notice}<section className="forge-wait card-panel">
       {state.status === "available" && (!preview
         ? <><h2>Game interrupted</h2><p>{mode === "cube" ? "Return to the bracket to start a new game for this match." : "Return Home to reopen or rejoin the lobby. This game does not award points."}</p></>
         : <><h2>Start a Forge preview</h2><p>This is a separate, unranked game using your table’s decks. Only supported player decisions are offered; other choices can be handled by Forge AI.</p><button className="primary-button" disabled={submitting} onClick={() => void submit({ type: "start" })}>Start Forge</button></>)}
       {state.status === "closed" && <p role="status">{TABLE_CLOSED_MESSAGE}</p>}
       {state.status === "error" && <p role="alert">{state.message ?? "Forge could not start."}{mode === "cube" ? " Return to the bracket to try again." : mode === "commander" ? " Return Home to reopen or rejoin the lobby." : ""}</p>}
-      {state.status === "finished" && <><h2>{state.winner ? `${name(state.winner)} wins` : "Draw"}</h2><div className="forge-result" role="status" aria-atomic="true"><p>{state.message ?? (state.league
-        ? "reason" in state.league ? `No league points. ${state.league.reason}` : `+${state.league.points + (state.winner === localId ? state.league.winBonus : 0)} league points`
-        : mode === "cube" ? cubeSeries?.winner ? `${name(cubeSeries.winner)} won the match. ${cubeSeries.score}.`
-          : state.winner ? "Forge recorded this game. The match ends at two wins."
-          : "No game win awarded. Return to the bracket to replay this game."
-        : "Forge confirmed the result. This preview does not award league points.")}</p>
-        {cubeSeries && !cubeSeries.winner && <strong>{cubeSeries.score}</strong>}
-        {state.leagueProgress && <><div className="forge-result-rank"><RankBadge rank={state.leagueProgress.rank} />
-          <strong>{state.leagueProgress.points} total league points</strong></div>
-          <p>{leagueRankDetail(state.leagueProgress.rank)}</p></>}
-      </div></>}
     </section></> : <>
       <div className={`forge-layout${duel ? " forge-duel" : ""}`}>
         <aside className="forge-side" aria-label="Game tools">
@@ -525,12 +536,6 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
           : <><Crosshair size={16} aria-hidden="true" /> Choose a marked target or use the list.</>}</p>}
         <ForgeChoices game={game} disabled={submitting} onChoose={choose} onInspect={setFocus} label={label} inlineTargets={inlineTargets} />
       </section>}
-      {cardMenu && <section ref={cardActionPanel} className="forge-decision card-panel" id="forge-card-actions" aria-label="Card actions">
-        <h2>{cardMenu.name} · Choose action</h2>
-        <div>{playable(cardMenu.id).map((choice) => <button key={choice} className="secondary-button" disabled={submitting} onClick={() => { setActionCard(null); choose(choice); }}>
-          {game.labels?.[choice] || playLabel(choice)}</button>)}
-          <button className="secondary-button" onClick={closeCardMenu}>Cancel</button></div>
-      </section>}
           <section className="forge-inspector" ref={inspector} aria-label="Card preview">
             {zone && openedCards && <div className="forge-zone-panel" id="forge-public-zone" role="region" aria-label={`${name(zone.seat)} ${zoneNames[zone.key]}`}>
               <header><h2>{name(zone.seat)} · {zoneNames[zone.key]} · {openedCards.length}</h2>
@@ -546,7 +551,7 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
                 {otherFace && <button type="button" className="secondary-button forge-face-preview"
                   onClick={() => setFlippedFor(previewFlipped ? null : focus)}>View {previewFlipped ? focus : otherFace}</button>}
                 {previewImage && <img src={previewImage} alt={previewName} />}
-                {previewText && <details><summary>Rules text</summary><p>{previewText}</p></details>}</>
+                {previewText && (reminder?.text && !previewFlipped ? <p>{previewText}</p> : <details><summary>Rules text</summary><p>{previewText}</p></details>)}</>
                 : <p>Hover, focus or select a card to inspect it.</p>}
             </div>
           </section>
@@ -584,7 +589,7 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
             <strong>{game.type === "startChoice" ? "Choose who starts" : opening ? "Opening hand" : `Turn ${game.turn} · ${phase}`}</strong>
             <span>{game.activeSeat ? game.activeSeat === localId ? "Your turn" : `${name(game.activeSeat)}’s turn` : "Before the first turn"}</span>
             <small>{game.pending ? "Resolving…" : game.seat === localId ? game.type === "openingHand" && game.instruction ? game.instruction : "Your decision" : `Waiting for ${name(game.seat)}`}</small>
-            {cubeSeries && <small>Game {cubeSeries.game} of 3 · {cubeSeries.score}</small>}
+            {cubeSeries && <small>Game {cubeSeries.game} of 3 · {players.map((p) => `${p.name} ${cubeSeries.wins?.[p.id] ?? 0}`).join(" – ")}</small>}
           </div>
           <ol className="forge-phases" aria-label="Turn phases">{phases.map(([step, key]) => <li key={key} className={key.startsWith("COMBAT") ? "forge-combat-step" : ""} aria-current={!opening && game.phase === key ? "step" : undefined}>{step}</li>)}</ol>
           {!opening && game.activeSeat && localId && <button type="button" className="secondary-button forge-hold-priority"
@@ -598,6 +603,11 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
           <div className="forge-seat-body">
             {renderZones(seat)}
             <div className="forge-field" tabIndex={0} aria-label={`${name(seat.id)} permanents`}>{renderField(seat)}{seat.battlefield.length === 0 && <small>No permanents</small>}</div>
+            {(seat.monarch || seat.initiative || seat.dungeon) && <div className="forge-reminders" role="group" aria-label={`${name(seat.id)} reminders`}>
+              {seat.monarch && <ForgeReminderCard name="The Monarch" icon={Crown} onPreview={previewReminder} />}
+              {seat.initiative && <ForgeReminderCard name="The Initiative" icon={Compass} onPreview={previewReminder} />}
+              {seat.dungeon && <ForgeReminderCard name={seat.dungeon.name} detail={seat.dungeon.room} icon={MapIcon} onPreview={previewReminder} />}
+            </div>}
           </div>
         </section>)}</div>
         <section className="forge-hand" id="forge-hand" tabIndex={-1} aria-label="Your hand">
@@ -633,6 +643,9 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
         <div className="forge-board-decision-notice" role="status"><Crosshair size={16} aria-hidden="true" />
           {game.type === "target" ? "Choose a highlighted target" : "Choose a highlighted card or player"}
         </div>}
+      {cardMenu && <ForgeCardActions key={cardMenu.id} anchor={cardMenu.source} name={cardMenu.name}
+        options={playable(cardMenu.id).map((key) => ({ key, label: (game.labels?.[key] || playLabel(key)).replaceAll("CARDNAME", () => cardMenu.name) }))}
+        onDismiss={dismissCardMenu} onClose={closeCardMenu} onChoose={(key) => { closeCardMenu(); choose(key); }} />}
       {hoverCard && !cardMenu && !centerDecision && <ForgeHoverPreview key={hoverCard.name} card={hoverCard} />}
       {artworkOverlay}
     </>}
@@ -674,6 +687,125 @@ function ForgeSeatHeader({ seat, name, local, active, action, disabled }: { seat
 }
 
 type ArtworkHandler = ReturnType<typeof useCardArtworkMenu>["openArtworkMenu"];
+
+function ForgeCardActions({ anchor, name, options, onChoose, onClose, onDismiss }: {
+  anchor: HTMLButtonElement; name: string; options: { key: string; label: string }[];
+  onChoose: (key: string) => void; onClose: () => void; onDismiss: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    function place() {
+      if (!menu) return;
+      const gap = 10;
+      const card = (anchor.querySelector(".forge-card-graphic") ?? anchor).getBoundingClientRect();
+      const scroller = anchor.closest(".forge-field, .forge-hand > div, .forge-public-cards")?.getBoundingClientRect();
+      if (!anchor.isConnected || (card.width > 0 && (card.bottom <= Math.max(0, scroller?.top ?? 0)
+        || card.top >= Math.min(window.innerHeight, scroller?.bottom ?? window.innerHeight)
+        || card.right <= Math.max(0, scroller?.left ?? 0) || card.left >= Math.min(window.innerWidth, scroller?.right ?? window.innerWidth)))) {
+        onDismiss();
+        return;
+      }
+      const { offsetWidth: width, offsetHeight: height } = menu;
+      const showRight = card.right + width + gap * 2 <= window.innerWidth;
+      const showLeft = card.left - width - gap * 2 >= 0;
+      const x = showRight ? card.right + gap : showLeft ? card.left - width - gap : card.left;
+      const y = showRight || showLeft ? card.top : card.bottom + gap + height <= window.innerHeight ? card.bottom + gap : card.top - height - gap;
+      menu.style.left = `${Math.max(gap, Math.min(x, window.innerWidth - width - gap))}px`;
+      menu.style.top = `${Math.max(gap, Math.min(y, window.innerHeight - height - gap))}px`;
+    }
+    function clickOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !anchor.contains(event.target) && !menu?.contains(event.target)) onDismiss();
+    }
+    place();
+    menu.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", clickOutside);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      document.removeEventListener("pointerdown", clickOutside);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [anchor, onDismiss]);
+  return <div ref={ref} id="forge-card-actions" className="forge-card-actions" role="menu" aria-label={`Actions for ${name}`}
+    onKeyDown={(event) => {
+      if (event.key === "Tab") { event.preventDefault(); onClose(); return; }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+      const current = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+        : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    }}>
+    <header><span className="kicker">Choose action</span><strong>{name}</strong></header>
+    <div>{options.map(({ key, label }) => <button key={key} type="button" className="secondary-button" role="menuitem" tabIndex={-1}
+      onClick={() => onChoose(key)}><Zap size={15} aria-hidden="true" />{label}</button>)}</div>
+  </div>;
+}
+
+function ForgeMatchResult({ state, players, mode, lobbyName, formatTitle, cubeSeries, backLabel, onBack }: {
+  state: Extract<PreviewState, { status: "finished" }>; players: GameSetupPlayer[]; mode: "preview" | "cube" | "commander";
+  lobbyName: string; formatTitle: string; cubeSeries?: CubeSeries; backLabel: string; onBack: () => void;
+}) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { title.current?.focus({ preventScroll: true }); }, []);
+  const localId = players.find((player) => player.local)?.id;
+  const winner = players.find((player) => player.id === state.winner);
+  const matchWinner = players.find((player) => player.id === cubeSeries?.winner);
+  const won = state.winner && state.winner === localId;
+  const outcome = !state.winner ? "draw" : won ? "win" : "loss";
+  const seriesSettled = Boolean(cubeSeries?.winner || cubeSeries?.canContinue);
+  const league = state.league;
+  const summary = state.message ?? (league
+    ? "reason" in league ? `No league points. ${league.reason}` : `+${league.points + (won ? league.winBonus : 0)} league points`
+    : mode === "cube" ? matchWinner ? `${matchWinner.name} won the match.`
+      : state.winner ? "Forge recorded this game. The match ends at two wins."
+        : "No game win awarded. Return to the bracket to replay this game."
+    : mode === "preview" ? "Forge confirmed the result. This preview does not award league points." : "Forge confirmed the result.");
+  return <section className="forge-result-stage" data-outcome={outcome} aria-labelledby="forge-result-title">
+    <div className="forge-result-tools"><FullscreenButton /></div>
+    <div className="forge-result-card">
+      <header className="forge-result-header">
+        <p className="kicker">{formatTitle}</p>
+        <p className="forge-result-event">{lobbyName}</p>
+        <span className="forge-result-crest">{outcome === "win" ? <Trophy aria-hidden="true" /> : outcome === "loss" ? <Shield aria-hidden="true" /> : <Layers aria-hidden="true" />}</span>
+        <span className="forge-result-outcome">{outcome === "win" ? "Victory" : outcome === "loss" ? "Defeat" : "Game complete"}</span>
+        <h1 id="forge-result-title" ref={title} tabIndex={-1}>{state.winner ? `${winner?.name ?? "Player"} wins` : "Draw"}</h1>
+      </header>
+      <div className="forge-result-summary" role="status" aria-atomic="true">
+        <p>{summary}</p>
+        {cubeSeries && <>
+          <div className="forge-result-score-label">{seriesSettled ? "Match score · Best of 3" : "Updating match score…"}</div>
+          <ul className="forge-result-score" aria-label="Match score">{players.map((player) => <li key={player.id} data-winner={player.id === (cubeSeries.winner ?? state.winner) || undefined}>
+            <span>{player.name}{player.local && <small>You</small>}</span>
+            <strong>{seriesSettled ? cubeSeries.wins?.[player.id] ?? 0 : "—"}</strong>
+          </li>)}</ul>
+        </>}
+        {state.leagueProgress && <div className="forge-result-league">
+          <div className="forge-result-rank"><RankBadge rank={state.leagueProgress.rank} />
+            <strong>{state.leagueProgress.points} total league points</strong></div>
+          <p>{leagueRankDetail(state.leagueProgress.rank)}</p>
+        </div>}
+      </div>
+      <footer><button type="button" className="primary-button" onClick={onBack}>{backLabel}<ArrowRight size={17} aria-hidden="true" /></button></footer>
+    </div>
+  </section>;
+}
+
+function ForgeReminderCard({ name, detail, icon: Icon, onPreview }: {
+  name: string; detail?: string; icon: typeof Crown; onPreview: (name: string, open?: boolean) => void;
+}) {
+  const image = Object.hasOwn(reminders, name) ? reminders[name].image : undefined;
+  const record = useCardRecord(image ? "" : name);
+  return <button type="button" className="forge-reminder-card" aria-label={detail ? `${name} · ${detail}` : name}
+    onMouseEnter={() => onPreview(name)} onFocus={() => onPreview(name)} onClick={() => onPreview(name, true)}>
+    <span className="forge-reminder-art"><ForgeArt src={image?.replace("/large/", "/small/") ?? record?.imageUrl}><Icon size={23} aria-hidden="true" /></ForgeArt></span>
+    <strong>{name}</strong>{detail && <small>{detail}</small>}
+  </button>;
+}
 
 function ForgePile({ label, count, card, library, open, onOpen, onArtwork }: { label: string; count: number; card?: Card; library?: boolean; open?: boolean; onOpen?: () => void; onArtwork?: ArtworkHandler }) {
   const record = useCardRecord(card?.name && card.name !== "Face down" ? card.name : "");
@@ -788,7 +920,7 @@ function ForgeAmount({ max, disabled, onChoose }: { max: number; disabled: boole
 
 const playLabel = (choice: string) => choice.startsWith("land:") ? "Play land" : choice.startsWith("activate:") ? "Activate" : "Cast";
 
-function ForgeCard({ card, battlefield, offset, choices, labels, disabled, onPlay, onOptions, onHover, onInspect, onArtwork, action, combatMarks = [] }: { card: Card; battlefield: boolean; offset?: number; choices: string[]; labels?: Record<string, string>; disabled: boolean; onPlay: (choice: string) => void; onOptions: (source: HTMLButtonElement) => void; onHover: (name: string, source?: HTMLElement) => void; onInspect: (name: string, open?: boolean) => void; onArtwork: ArtworkHandler; action?: BoardAction; combatMarks?: CombatMark[] }) {
+function ForgeCard({ card, battlefield, offset, choices, labels, expanded, disabled, onPlay, onOptions, onHover, onInspect, onArtwork, action, combatMarks = [] }: { card: Card; battlefield: boolean; offset?: number; choices: string[]; labels?: Record<string, string>; expanded: boolean; disabled: boolean; onPlay: (choice: string) => void; onOptions: (source: HTMLButtonElement) => void; onHover: (name: string, source?: HTMLElement) => void; onInspect: (name: string, open?: boolean) => void; onArtwork: ArtworkHandler; action?: BoardAction; combatMarks?: CombatMark[] }) {
   const record = useCardRecord(card.name === "Face down" ? "" : card.name);
   const src = card.name === "Face down" ? "/magic-card-back.png" : record?.imageUrl;
   const combatMark = combatMarks[0];
@@ -802,10 +934,13 @@ function ForgeCard({ card, battlefield, offset, choices, labels, disabled, onPla
   const landLabel = onlyChoice?.startsWith("land:") ? labels?.[onlyChoice] : undefined;
   const primary = action?.label ?? (onlyChoice ? landLabel && landLabel !== "Play land" ? landLabel : `${playLabel(onlyChoice)} ${card.name}`
     : choices.length ? `Choose action for ${card.name}` : `Inspect ${card.name}`);
+  const opensMenu = !action && !onlyChoice && choices.length > 0;
   return <article className={`forge-card ${card.tapped ? "forge-tapped" : ""}`} data-forge-entry={battlefield ? `field:${card.id}` : undefined}
     style={offset === undefined ? undefined : { marginInlineStart: offset }}>
     <button type="button" className={`forge-card-face${action ? " forge-target" : ""}${choices.length ? " forge-playable" : ""}`}
       disabled={disabled && (Boolean(action) || choices.length > 0)} title={onlyChoice ? labels?.[onlyChoice] : undefined}
+      aria-haspopup={opensMenu ? "menu" : undefined} aria-expanded={opensMenu ? expanded : undefined}
+      aria-controls={opensMenu && expanded ? "forge-card-actions" : undefined}
       aria-pressed={action?.selected} aria-label={`${primary}${card.tapped ? ", tapped" : ""}${card.prepared ? ", prepared" : ""}${card.power != null && card.toughness != null ? `, ${card.power}/${card.toughness}` : ""}${combatText ? `, ${combatText}` : ""}${counterText ? `, counters: ${counterText}` : ""}${chosenColors ? `, chosen colors: ${chosenColors}` : ""}${protection ? `, protection from ${protection}` : ""}`}
       onFocus={() => onInspect(card.name)} onMouseEnter={(event) => onHover(card.name, event.currentTarget)} onMouseLeave={() => onHover("")}
       onContextMenu={(event) => { onInspect(card.name, true); onArtwork(card.name, event); }}

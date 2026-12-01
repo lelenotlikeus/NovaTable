@@ -5,6 +5,34 @@ import { remoteApi } from "../../infrastructure/remoteApi";
 import { TableClosedError } from "../../../shared/table-idle.mjs";
 import { ForgeTable } from "./ForgeTable";
 
+it("moves public reminder cards to the new holder and keeps each dungeon on its own board", async () => {
+  const players = [{ id: "pilot", name: "Tara", local: true, commander: "", avatar: "T", cards: [] },
+    { id: "rival", name: "Robin", local: false, commander: "", avatar: "R", cards: [] }];
+  const seats = players.map(({ id }) => ({ id, life: 20, handCount: 0, libraryCount: 30, battlefield: [], graveyard: [], exile: [], command: [] }));
+  const base = { status: "playing", type: "priority", prompt: 8, seat: "pilot", activeSeat: "pilot",
+    phase: "MAIN1", turn: 3, hand: [], stack: [], choices: ["pass"], pending: false };
+  const dungeon = { name: "Undercity", room: "Secret Entrance" };
+  const held = { monarch: true, initiative: true };
+  vi.mocked(remoteApi).mockResolvedValue({ ...base, players: [{ ...seats[0], ...held, dungeon }, seats[1]] });
+  render(<ForgeTable gameId="designations" lobbyName="Duel" players={players} mode="cube" onBack={() => {}} />);
+  const ownBoard = within(await screen.findByRole("region", { name: "Tara battlefield" }));
+  const rivalBoard = within(screen.getByRole("region", { name: "Robin battlefield" }));
+  expect(ownBoard.getByRole("button", { name: "Undercity · Secret Entrance" })).toBeVisible();
+  fireEvent.focus(ownBoard.getByRole("button", { name: "The Monarch" }));
+  const preview = within(screen.getByRole("region", { name: "Card preview" }));
+  expect(preview.getByText(/draw trigger at the start of their end step/)).toBeVisible();
+  expect(preview.getByRole("img", { name: "The Monarch" })).toBeInTheDocument();
+  vi.mocked(remoteApi).mockResolvedValue({ ...base, prompt: 9, players: [ { ...seats[0], dungeon }, { ...seats[1], ...held } ] });
+  fireEvent.click(screen.getByRole("button", { name: "Pass priority" }));
+  fireEvent.click(await rivalBoard.findByRole("button", { name: "The Initiative" }));
+  expect(ownBoard.queryByRole("button", { name: "The Monarch" })).not.toBeInTheDocument();
+  expect(ownBoard.getByRole("button", { name: "Undercity · Secret Entrance" })).toBeVisible();
+  expect(rivalBoard.getByRole("button", { name: "The Monarch" })).toBeVisible();
+  expect(preview.getByText(/start of your upkeep/)).toBeVisible();
+  fireEvent.click(preview.getByRole("button", { name: "View Undercity" }));
+  expect(preview.getByRole("img", { name: "Undercity" })).toBeInTheDocument();
+});
+
 it("keeps simultaneous trigger choices and their resolution order in a centered dialog", async () => {
   const players = [{ id: "pilot", name: "Tara", local: true, commander: "", avatar: "T", cards: [] }];
   const stack = [{ id: 20, description: "Older spell", source: "Opt" }];
@@ -58,7 +86,7 @@ it("names an Emerge sacrifice before committing even when the regular cost is un
   render(<ForgeTable gameId="emerge" players={players} mode="cube" lobbyName="Duel" onBack={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Choose action for Crabomination" }));
   expect(vi.mocked(remoteApi).mock.calls.some(([path, init]) => path === "/games/emerge/forge" && init?.method === "POST")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Cast via emerge · Sacrifice Mind Stone" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Cast via emerge · Sacrifice Mind Stone" }));
   expect(remoteApi).toHaveBeenCalledWith("/games/emerge/forge", { method: "POST",
     body: JSON.stringify({ type: "decision", prompt: 1, action: emerge }) });
 });
@@ -230,6 +258,24 @@ it("shows placement progress and no winner bonus to the other seated player", as
   expect(await screen.findByText("+10 league points")).toBeVisible();
   expect(screen.queryByText("+30 league points")).not.toBeInTheDocument();
   expect(screen.getByText("1 more verified game to qualify.")).toBeVisible();
+});
+
+it("shows the game outcome, verified series score and next action together", async () => {
+  const players = ["pilot", "rival"].map((id) => ({ id, name: id === "pilot" ? "Tara" : "Robin",
+    local: id === "pilot", commander: "", avatar: id, cards: [] }));
+  const goBack = vi.fn();
+  vi.mocked(remoteApi).mockResolvedValue({ status: "finished", winner: "rival" });
+  render(<ForgeTable gameId="cube-result-card" players={players} mode="cube" lobbyName="Cube Night · Game 2 of 3" onBack={goBack}
+    cubeSeries={{ game: 2, wins: { pilot: 1, rival: 1 }, canContinue: true }} />);
+  const heading = await screen.findByRole("heading", { name: "Robin wins" });
+  const result = within(screen.getByRole("region", { name: "Robin wins" }));
+  expect(heading).toHaveFocus();
+  expect(result.getByText("Defeat")).toBeVisible();
+  const scores = within(result.getByRole("list", { name: "Match score" })).getAllByRole("listitem");
+  expect(scores[0]).toHaveTextContent("TaraYou1");
+  expect(scores[1]).toHaveTextContent("Robin1");
+  fireEvent.click(result.getByRole("button", { name: "Continue match" }));
+  expect(goBack).toHaveBeenCalledOnce();
 });
 
 it("opens public zones beside four battlefields and keeps hand, phase and stack separate", async () => {
@@ -778,15 +824,21 @@ it("groups choices on the card and asks for X only after selecting the spell", a
   const card = await screen.findByRole("button", { name: "Choose action for Example card" });
   expect(within(screen.getByRole("region", { name: "Your hand" })).getAllByRole("button")).toEqual([card]);
   fireEvent.click(card);
-  const cardActions = screen.getByRole("region", { name: "Card actions" });
-  expect(within(cardActions).getByRole("button", { name: "Play land" })).toHaveFocus();
-  fireEvent.keyDown(within(cardActions).getByRole("button", { name: "Play land" }), { key: "Escape" });
+  const cardActions = screen.getByRole("menu", { name: "Actions for Example card" });
+  expect(cardActions.closest(".forge-side")).toBeNull();
+  expect(card).toHaveAttribute("aria-expanded", "true");
+  expect(within(cardActions).getByRole("menuitem", { name: "Play land" })).toHaveFocus();
+  fireEvent.keyDown(within(cardActions).getByRole("menuitem", { name: "Play land" }), { key: "ArrowDown" });
+  expect(within(cardActions).getByRole("menuitem", { name: "Play the other land face" })).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(card).toHaveFocus();
   fireEvent.click(card);
-  const reopened = screen.getByRole("region", { name: "Card actions" });
-  expect(within(reopened).getByRole("button", { name: "Play the other land face" })).toBeEnabled();
-  fireEvent.click(within(reopened).getByRole("button", { name: "Cast the X spell" }));
-  expect(screen.queryByRole("region", { name: "Card actions" })).not.toBeInTheDocument();
+  fireEvent.pointerDown(document.body);
+  expect(card).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(card);
+  const reopened = screen.getByRole("menu", { name: "Actions for Example card" });
+  fireEvent.click(within(reopened).getByRole("menuitem", { name: "Cast the X spell" }));
+  expect(screen.queryByRole("menu", { name: "Actions for Example card" })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "X = 1" }));
   expect(remoteApi).toHaveBeenCalledWith("/games/variable/forge", { method: "POST", body: JSON.stringify({ type: "decision", prompt: 8, action: "x:1" }) });
 });

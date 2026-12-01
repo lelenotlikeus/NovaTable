@@ -99,11 +99,10 @@ export function CubeView({ user, onStandings }: { user: UserProfile; onStandings
   }
   if (match) {
     const series = cube?.matches.find((m) => m.id === match.matchId);
-    const score = match.players.map(({ name, id }) => `${name} ${series?.gameWins?.[id] ?? 0}`).join(" – ");
     const lobbyName = `${cube?.name} · Game ${match.number} of 3`;
     return createPortal(match.engine === "forge"
       ? <ForgeTable key={match.gameId} gameId={match.gameId} players={match.players} lobbyName={lobbyName} mode="cube"
-          cubeSeries={{ score, game: match.number, winner: series?.winnerId, canContinue: !!series && cubeGameId(series) !== match.gameId }} onBack={() => setMatch(null)} />
+          cubeSeries={{ wins: series?.gameWins, game: match.number, winner: series?.winnerId, canContinue: !!series && cubeGameId(series) !== match.gameId }} onBack={() => setMatch(null)} />
       : <CommanderBoard key={match.gameId} {...match} cubeId={cube?.id} startingLife={20} lobbyName={lobbyName} onLeave={() => setMatch(null)} />, document.body);
   }
   const drafting = cube?.phase === "drafting";

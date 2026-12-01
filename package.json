@@ -1,6 +1,6 @@
 {
   "name": "novatable",
-  "version": "0.2.28",
+  "version": "0.2.29",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:server": "node server/password-reset.test.mjs && node server/progression.test.mjs && node server/forge/sessions.test.mjs && node server/forge/readiness.test.mjs && node server/forge/recovery.test.mjs && node server/server.test.mjs",
     "test:forge:flow": "node server/forge/match-flow.test.mjs",
-    "test:forge:playtest": "node server/forge/playtest-regressions.test.mjs",
+    "test:forge:playtest": "node server/forge/playtest-regressions.test.mjs && node server/forge/designations.test.mjs",
     "test:forge": "node server/forge/cube-pool.test.mjs && node server/forge/colors.test.mjs && node server/forge/protection.test.mjs && node server/forge/delve.test.mjs && node server/forge/trigger-targets.test.mjs && node server/forge/target-pairs.test.mjs && node server/forge/free-cast.test.mjs && node server/forge/hidden-choice.test.mjs && node server/forge/modal-faces.test.mjs && node server/forge/spell-copies.test.mjs && node server/forge/replay.test.mjs && node server/forge/worker.test.mjs",
     "test:watch": "vitest",
     "tauri": "tauri",
