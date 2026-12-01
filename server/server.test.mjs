@@ -169,7 +169,7 @@ try {
   const entryPath = `/cubes/${cube.id}/matches/${cubeMatch.id}`;
   await assert.rejects(request(entryPath, users[2].token, {}), /not available/);
   const entries = await Promise.all(users.slice(0, 2).map((p) => request(entryPath, p.token, {})));
-  assert.deepEqual(entries, users.slice(0, 2).map(() => ({ gameId: cubeMatch.id, engine: cube.engine })));
+  assert.deepEqual(entries, users.slice(0, 2).map(() => ({ gameId: cubeMatch.id, engine: cube.engine, gameNumber: 1, gameSeed: cubeMatch.seed })));
   const cubeLobby = await request(`/lobbies/${cubeMatch.id}`, users[0].token);
   assert.equal(cubeLobby.players.length, 2); assert.equal(cubeLobby.startingLife, 20);
   const forgePath = `/games/${cubeMatch.id}/forge`;
@@ -185,10 +185,10 @@ try {
     await assert.rejects(request(`/games/${cubeMatch.id}/actions`, users[0].token, { action: { type: "DRAW_CARD", playerId: users[0].user.id } }), /not tabletop/);
     await assert.rejects(request(`/games/${cubeMatch.id}/complete`, users[0].token, { winnerUserId: users[0].user.id }), /Forge records/);
     await assert.rejects(request(`/cubes/${cube.id}/actions`, users[0].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id }), /Manual voting is disabled/);
-    async function waitForForge(olderPrompt = 0) {
+    async function waitForForge(olderPrompt = 0, path = forgePath) {
       const deadline = Date.now() + 65_000;
       while (Date.now() < deadline) {
-        const state = await request(forgePath, users[0].token);
+        const state = await request(path, users[0].token);
         if (state.status === "error") throw new Error(state.message);
         if (state.status === "finished" || state.prompt > olderPrompt) return state;
         await new Promise((resolve) => setTimeout(resolve, 200));
@@ -238,12 +238,34 @@ try {
     const saved = JSON.parse(readFileSync(join(data, "novatable.json"), "utf8"));
     assert.equal(saved.games[cubeMatch.id].forgeResult.winner, winning.user.id);
     assert.equal(saved.games[cubeMatch.id].forgePreviewResult, undefined);
-    assert.equal(saved.cubes[cube.id].championId, winning.user.id);
+    assert.equal(saved.cubes[cube.id].championId, null);
+    assert.deepEqual(saved.cubes[cube.id].matches[0].gameWins, { [winning.user.id]: 1 });
+    for (const [number, loser] of [[2, winning], [3, losing]]) {
+      const entry = await request(entryPath, winning.token, {});
+      const { gameId } = entry;
+      assert.equal(gameId, `${cubeMatch.id}-game-${number}`);
+      assert.equal(entry.gameNumber, number);
+      assert.deepEqual(await request(entryPath, losing.token, {}), entry);
+      const path = `/games/${gameId}/forge`;
+      let state = await waitForForge(0, path);
+      while (state.status !== "finished") {
+        const actor = users.find((p) => p.user.id === state.seat);
+        const action = state.type === "startChoice" ? "startPlay" : state.type === "openingHand" ? "keep" : actor === loser ? "concede" : "pass";
+        await request(path, actor.token, { type: "decision", prompt: state.prompt, action });
+        state = await waitForForge(state.prompt, path);
+      }
+      if (number === 2) {
+        const tied = await request(`/cubes/${cube.id}`, winning.token);
+        assert.equal(tied.phase, "playing");
+        assert.deepEqual(tied.matches[0].gameWins, { [winning.user.id]: 1, [losing.user.id]: 1 });
+      }
+    }
     assert.equal((await request("/me", winning.token)).user.leaguePoints ?? 0, 0);
     const finishedCube = await request(`/cubes/${cube.id}`, winning.token);
     assert.equal(finishedCube.phase, "finished");
     assert.equal(finishedCube.championId, winning.user.id);
     assert.deepEqual(finishedCube.matches[0].votes, {});
+    assert.deepEqual(finishedCube.matches[0].gameWins, { [winning.user.id]: 2, [losing.user.id]: 1 });
     const cubeRanking = await request("/leaderboard?format=cube", losing.token);
     assert.deepEqual(cubeRanking.leaders.map(({ player, position, titles, wins, losses }) => [player.id, position, titles, wins, losses]),
       [[winning.user.id, 1, 1, 1, 0], [losing.user.id, 2, 0, 0, 1]]);
@@ -266,6 +288,16 @@ try {
     await request(`/cubes/${cube.id}/actions`, users[0].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id });
     assert.equal((await request(`/cubes/${cube.id}`, users[0].token)).phase, "playing");
     await request(`/cubes/${cube.id}/actions`, users[1].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id });
+    const underway = await request(`/cubes/${cube.id}`, users[0].token);
+    assert.equal(underway.phase, "playing");
+    const next = await request(entryPath, users[0].token, {});
+    assert.equal(next.gameId, `${cubeMatch.id}-game-2`);
+    assert.equal(next.gameNumber, 2);
+    assert.notEqual(next.gameSeed, cubeMatch.seed);
+    assert.deepEqual(await request(entryPath, users[1].token, {}), next);
+    await assert.rejects(request(`/cubes/${cube.id}/actions`, users[0].token, { type: "result", matchId: cubeMatch.id, gameId: cubeMatch.id, winnerId: users[0].user.id }), /no longer active/);
+    for (const { token } of users.slice(0, 2)) await request(`/cubes/${cube.id}/actions`, token,
+      { type: "result", matchId: cubeMatch.id, gameId: next.gameId, winnerId: users[0].user.id });
     const finishedCube = await request(`/cubes/${cube.id}`, users[0].token);
     assert.equal(finishedCube.phase, "finished"); assert.equal(finishedCube.championId, users[0].user.id);
     assert.deepEqual(await request("/leaderboard?format=cube", users[0].token), { leaders: [], self: null });
@@ -302,12 +334,14 @@ try {
       const round = matches[0].round;
       assert.ok(matches.every((match) => match.round === round));
       if (index) assert.ok(matches.every((match) => match.players.every((player) => previousWinners.includes(player))));
-      const tables = await Promise.all(matches.map(async (match) => {
+      async function tablesFor(number) { return Promise.all(matches.map(async (match) => {
         const entry = await request(`${path}/matches/${match.id}`, byId[match.players[0]].token, {});
-        assert.deepEqual(entry, { gameId: match.id, engine: "forge" });
+        assert.equal(entry.gameId, number === 1 ? match.id : `${match.id}-game-${number}`);
+        assert.equal(entry.engine, "forge");
+        assert.equal(entry.gameNumber, number);
         return { match, table: `/games/${entry.gameId}/forge` };
-      }));
-      const winners = await Promise.all(tables.map(async ({ match, table }) => {
+      })); }
+      async function playTables(tables) { return Promise.all(tables.map(async ({ match, table }) => {
         const [winner, loser] = match.players.map((player) => byId[player]);
         const deadline = Date.now() + 95_000;
         let prompt = 0, played = false;
@@ -342,8 +376,9 @@ try {
           await request(table, actor.token, { type: "decision", prompt, action });
         }
         throw new Error(`Forge did not finish ${match.id}.`);
-      }));
-      previousWinners = winners;
+      })); }
+      await playTables(await tablesFor(1));
+      previousWinners = await playTables(await tablesFor(2));
       console.log(`Forge Cube API: ${expectedTables} parallel table(s) settled in round ${round}.`);
     }
     const finished = await view();

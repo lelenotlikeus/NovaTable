@@ -107,7 +107,7 @@ public final class NovaForge {
     private record ModePlan(List<AbilitySub> modes, CardCollection discards) {}
     private record VisibleCard(int id, String name, boolean tapped, Integer power, Integer toughness,
                                Map<String, Integer> counters, List<String> chosenColors, List<String> protection,
-                               Integer attachedTo, Boolean prepared) {}
+                               Integer attachedTo, Boolean prepared, Boolean land) {}
     private record CommanderInfo(int id, String name, int tax) {}
     private record CommanderHit(int commanderId, String owner, String name, int damage) {}
     private record PublicSeat(String id, int forgeId, int life, int handCount, int libraryCount, Map<String, Integer> mana,
@@ -214,7 +214,8 @@ public final class NovaForge {
             result.add(new VisibleCard(c.getId(), c.isFaceDown() ? "Face down" : c.getName(), c.isTapped(),
                 stats ? c.getNetPower() : null, stats ? c.getNetToughness() : null, counters, colors, protection,
                 zone == ZoneType.Battlefield && c.getAttachedTo() instanceof Card host ? host.getId() : null,
-                zone == ZoneType.Battlefield && !c.isFaceDown() && c.isPrepared() ? true : null));
+                zone == ZoneType.Battlefield && !c.isFaceDown() && c.isPrepared() ? true : null,
+                zone == ZoneType.Battlefield ? c.isLand() : null));
         }
         return result;
     }

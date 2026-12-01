@@ -11,29 +11,31 @@ Each real player locks one pick; packs advance only when everyone has picked.
 The backend does not expose another player's packs/pool or the shuffle seed.
 Development drafters pick the first remaining card; they are not drafting/gameplay AI.
 
-Choose cards from your 45 picks and add basic lands, or import a main deck as
-text. Decks must contain 40–100 cards and cannot contain undrafted nonbasics.
-Unused picks stay in the pool. Draft state is persisted server-side online, or
+All 45 picks start in the main deck. Drag or click unused cards into the
+sideboard and use the +/− controls to add basic lands, or import a main deck
+as text. Decks must contain 40–100 cards and cannot contain undrafted nonbasics.
+Draft state is persisted server-side online, or
 in browser storage locally. Unsubmitted deck edits are saved in browser storage.
 
 Once everyone submits, a seeded single-elimination bracket is generated.
-Byes support odd/non-power-of-two player counts. The engine is set when the
-draft is created. On a Forge-enabled server, **Enter Forge duel** starts or
-resumes the real Forge game at 20 life. Forge keeps the decks private and
-records the winner directly in the bracket. Re-entering after an engine or
-server restart resumes the saved duel when Forge can verify it. If verification
-fails, or the duel ends in a draw, the same bracket match starts a fresh game.
+Each match is best of three against the same opponent. A 2–0 ends the
+match; a 1–1 opens Game 3. Each game starts at 20 life with the submitted
+draft deck; sideboarding is not available yet. Byes support odd/non-power-of-two
+player counts. On a Forge-enabled server, **Enter Game 1** starts or resumes
+the current game. Forge keeps the decks private and updates the score
+automatically. Re-entering after a restart resumes the saved game when Forge
+can verify it. A draw or interrupted game can be replayed without changing the score.
 The host can explicitly advance development-only
 matches. Open **League → Vintage Cube standings** for a separate leaderboard of
 completed, engine-verified drafts with real accounts in every seat. Players are
-ordered by titles, duel wins, fewer losses, then username. Byes, draws,
+ordered by titles, match wins, fewer match losses, then username. Byes, draws,
 abandoned drafts and manually confirmed tabletop results do not count.
 Cube results do not award Commander league points.
 An eight-player bracket can host four Forge tables in its first round; the API
 must allow four active workers to let all four matches run at once.
 
 In tabletop drafts (local, legacy, or servers without Forge), both real
-participants must agree on the winner. A development opponent agrees to
+participants must agree on the winner of each individual game. A development opponent agrees to
 the real player's report. Enter/resume a match to open the two-seat board.
 Select **Draw opening hand** to draw seven cards. Return to the bracket to report
 the result. Online match events are replayed on re-entry; local development

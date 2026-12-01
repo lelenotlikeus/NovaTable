@@ -1,4 +1,4 @@
-import { createCube, cubeAction, cubeView, type CubeState, type CubeView } from "../../shared/cube.mjs";
+import { createCube, cubeAction, cubeGameId, cubeGameNumber, cubeGameSeed, cubeView, type CubeState, type CubeView } from "../../shared/cube.mjs";
 import vintageCube from "../../shared/vintage-cube.json";
 import type { UserProfile } from "../domain/platform/types";
 import { remoteApi, remoteApiEnabled } from "./remoteApi";
@@ -15,7 +15,10 @@ function localCubes(): Record<string, CubeState> {
     delete cubes[cube.id];
     for (const { id } of cube.players) {
       localStorage.removeItem(`novatable.cube.active.${id}.deck.${cube.id}`);
-      for (const match of cube.matches) localStorage.removeItem(`novatable.cube.game.${match.id}.${id}`);
+      for (const match of cube.matches) {
+        for (let gameNumber = 1; gameNumber <= (match.gameNumber ?? 1); gameNumber++)
+          localStorage.removeItem(`novatable.cube.game.${cubeGameId({ ...match, gameNumber })}.${id}`);
+      }
     }
     changed = true;
   }
@@ -51,7 +54,11 @@ export function touchLocalCube(cubeId: string) {
   localStorage.setItem(key, JSON.stringify(cubes));
 }
 export async function enterCubeMatch(cubeId: string, matchId: string) {
-  if (remoteApiEnabled) return post<{ gameId: string; engine?: "forge" | "tabletop" }>(`/cubes/${encodeURIComponent(cubeId)}/matches/${encodeURIComponent(matchId)}`, {});
+  if (remoteApiEnabled) return post<{ gameId: string; engine?: "forge" | "tabletop"; gameNumber?: number; gameSeed?: number }>(`/cubes/${encodeURIComponent(cubeId)}/matches/${encodeURIComponent(matchId)}`, {});
+  const cube = localCubes()[cubeId];
+  if (!cube) throw new TableClosedError();
+  const match = cube.matches.find((entry) => entry.id === matchId);
+  if (!match || match.winnerId || cube.phase !== "playing") throw new Error("This match is no longer active.");
   touchLocalCube(cubeId);
-  return { gameId: matchId, engine: "tabletop" as const };
+  return { gameId: cubeGameId(match), engine: "tabletop" as const, gameNumber: cubeGameNumber(match), gameSeed: cubeGameSeed(match) };
 }

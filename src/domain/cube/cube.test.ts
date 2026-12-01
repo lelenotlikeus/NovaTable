@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCube, cubeAction, cubeGameId, cubeView, settleForgeCubeMatch, type CubeState } from "../../../shared/cube.mjs";
+import { createCube, cubeAction, cubeGameId, cubeGameNumber, cubeView, settleForgeCubeMatch, type CubeState } from "../../../shared/cube.mjs";
 import cubeList from "../../../shared/vintage-cube.json";
 
 const host = { id: "h", name: "Host" }; const friend = { id: "f", name: "Friend" };
@@ -30,7 +30,8 @@ describe("Vintage Cube draft and tournament", () => {
       const winner = match.players[0];
       for (const id of match.players) {
         if (cube.matches.find((m) => m.id === match.id)?.winnerId) break;
-        cube = cubeAction(cube, { id: id! }, { type: "result", matchId: match.id, winnerId: winner });
+        if (cubeGameId(cube.matches.find((m) => m.id === match.id)!) !== cubeGameId(match)) break;
+        cube = cubeAction(cube, { id: id! }, { type: "result", matchId: match.id, gameId: cubeGameId(match), winnerId: winner });
       }
     }
     expect(cube.championId).toBeTruthy();
@@ -90,15 +91,27 @@ describe("Vintage Cube draft and tournament", () => {
     expect(() => settleForgeCubeMatch(cube, first.id, first.id, "outsider")).toThrow(/belong/);
     cube = settleForgeCubeMatch(cube, first.id, first.id, "");
     expect(cube.matches[0].winnerId).toBeNull();
+    expect(cubeGameNumber(cube.matches[0])).toBe(1);
     expect(cubeGameId(cube.matches[0])).toBe(`${first.id}-game-2`);
     expect(() => settleForgeCubeMatch(cube, first.id, first.id, first.players[0]!)).toThrow(/no longer/);
-    cube = settleForgeCubeMatch(cube, first.id, cubeGameId(cube.matches[0]), first.players[0]!);
+    const game2Id = cubeGameId(cube.matches[0]);
+    cube = settleForgeCubeMatch(cube, first.id, game2Id, first.players[0]!);
     expect(cube.matches).toHaveLength(2);
-    expect(() => settleForgeCubeMatch(cube, first.id, cubeGameId(cube.matches[0]), first.players[0]!)).toThrow(/no longer/);
+    expect(cube.matches[0].gameWins).toEqual({ [first.players[0]!]: 1 });
+    expect(cubeGameNumber(cube.matches[0])).toBe(2);
+    expect(() => settleForgeCubeMatch(cube, first.id, game2Id, first.players[0]!)).toThrow(/no longer/);
+    cube = settleForgeCubeMatch(cube, first.id, cubeGameId(cube.matches[0]), first.players[0]!);
+    expect(cube.matches[0].gameWins).toEqual({ [first.players[0]!]: 2 });
     cube = settleForgeCubeMatch(cube, second.id, second.id, second.players[0]!);
+    cube = settleForgeCubeMatch(cube, second.id, cubeGameId(cube.matches[1]), second.players[0]!);
     const final = cube.matches[2];
     expect(final.players).toEqual([first.players[0], second.players[0]]);
-    cube = settleForgeCubeMatch(cube, final.id, final.id, second.players[0]!);
+    cube = settleForgeCubeMatch(cube, final.id, final.id, first.players[0]!);
+    cube = settleForgeCubeMatch(cube, final.id, cubeGameId(cube.matches[2]), second.players[0]!);
+    expect(cubeGameNumber(cube.matches[2])).toBe(3);
+    expect(cube.matches[2].players).toEqual(final.players);
+    expect(cube.phase).toBe("playing");
+    cube = settleForgeCubeMatch(cube, final.id, cubeGameId(cube.matches[2]), second.players[0]!);
     expect(cube.phase).toBe("finished");
     expect(cube.championId).toBe(second.players[0]);
   });

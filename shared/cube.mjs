@@ -51,6 +51,28 @@ export function cubeGameId(match) {
   return match.gameNumber > 1 ? `${match.id}-game-${match.gameNumber}` : match.id;
 }
 
+export function cubeGameNumber(match) {
+  return Math.min(3, 1 + Object.values(match.gameWins ?? {}).reduce((total, wins) => total + wins, 0));
+}
+
+export function cubeGameSeed(match) {
+  return (match.seed ^ Math.imul((match.gameNumber ?? 1) - 1, 0x9e3779b9)) >>> 0;
+}
+
+function recordGame(cube, match, winnerId) {
+  match.gameWins ??= {};
+  match.votes = {};
+  if (winnerId) {
+    match.gameWins[winnerId] = (match.gameWins[winnerId] ?? 0) + 1;
+    if (match.gameWins[winnerId] === 2) {
+      match.winnerId = winnerId;
+      advanceBracket(cube);
+      return;
+    }
+  }
+  match.gameNumber = (match.gameNumber ?? 1) + 1;
+}
+
 // Server only: the browser can never submit the winner to this path.
 export function settleForgeCubeMatch(previous, matchId, gameId, winnerId) {
   const cube = structuredClone(previous);
@@ -58,10 +80,7 @@ export function settleForgeCubeMatch(previous, matchId, gameId, winnerId) {
   check(cube?.engine === "forge" && cube.phase === "playing" && match?.players[1] && !match.winnerId &&
     cubeGameId(match) === gameId, "This Forge game is no longer the active game for its match.");
   check(winnerId === "" || match.players.includes(winnerId), "The winner must belong to this Forge match.");
-  if (winnerId) {
-    match.winnerId = winnerId;
-    advanceBracket(cube);
-  } else match.gameNumber = (match.gameNumber ?? 1) + 1;
+  recordGame(cube, match, winnerId);
   cube.revision++;
   return cube;
 }
@@ -106,16 +125,18 @@ export function cubeAction(previous, user, input) {
         const match = cube.matches.find((m) => m.id === input.matchId);
         check(cube.phase === "playing" && match && match.players.includes(user.id) && match.players.includes(input.winnerId), "Choose a winner from your own match.");
         check(!match.winnerId, "This result has already been confirmed.");
+        check((input.gameId ?? match.id) === cubeGameId(match), "This game is no longer active. Refresh the bracket.");
         match.votes[user.id] = input.winnerId;
         const opponent = cube.players.find((p) => match.players.includes(p.id) && p.bot);
         if (opponent) match.votes[opponent.id] = input.winnerId;
-        if (match.players.every((id) => match.votes[id] === input.winnerId)) { match.winnerId = input.winnerId; advanceBracket(cube); }
+        if (match.players.every((id) => match.votes[id] === input.winnerId)) recordGame(cube, match, input.winnerId);
         break;
       }
       case "result-dev": {
         const match = cube.matches.find((m) => m.id === input.matchId);
         check(cube.phase === "playing" && user.id === cube.hostId && match && !match.winnerId && match.players.includes(input.winnerId)
           && match.players.every((id) => cube.players.find((p) => p.id === id)?.bot), "Only the host may simulate a development-only match.");
+        match.gameWins = { [input.winnerId]: 2 };
         match.winnerId = input.winnerId; advanceBracket(cube); break;
       }
       default: throw new Error("Unknown cube action.");

@@ -3,7 +3,7 @@ import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { confirmResult, cubeLeaderboard, leagueLeaderboard, leagueRank, realCommanderPod, realUser, settleForgeCommander } from "./progression.mjs";
-import { createCube, cubeAction, cubeGameId, cubeView, settleForgeCubeMatch } from "../shared/cube.mjs";
+import { createCube, cubeAction, cubeGameId, cubeGameNumber, cubeGameSeed, cubeView, settleForgeCubeMatch } from "../shared/cube.mjs";
 import { TABLE_IDLE_MS, TABLE_CLOSED_CODE, TABLE_CLOSED_MESSAGE } from "../shared/table-idle.mjs";
 import { createForgeSessions } from "./forge/sessions.mjs";
 import { forgeJournals } from "./forge/journal.mjs";
@@ -497,8 +497,13 @@ createServer(async (request, response) => {
       if (request.method === "POST" && parts[3] === "actions") {
         const next = cubeAction(cube, user, input);
         markActive(next);
-        for (const match of next.matches.filter((m) => m.winnerId)) if (data.games[match.id]) {
-          data.games[match.id].completedAt ||= Date.now(); data.games[match.id].resultVersion = 1;
+        if (input.type === "result") {
+          const previous = cube.matches.find((m) => m.id === input.matchId);
+          const updated = next.matches.find((m) => m.id === input.matchId);
+          const game = data.games[cubeGameId(previous)];
+          if (game && (updated.winnerId || cubeGameId(updated) !== cubeGameId(previous))) {
+            game.completedAt ||= Date.now(); game.resultVersion = 1;
+          }
         }
         data.cubes[id] = next; save(); return send(response, 200, cubeView(next, user.id));
       }
@@ -517,13 +522,16 @@ createServer(async (request, response) => {
             gameId = cubeGameId(next.matches.find((m) => m.id === match.id));
           }
         }
+        const current = next.matches.find((m) => m.id === match.id);
+        const gameNumber = cubeGameNumber(current);
+        const gameSeed = cubeGameSeed(current);
         if (!data.games[gameId]) {
           const players = match.players.map((playerId, index) => {
             const p = cube.players.find((candidate) => candidate.id === playerId);
             return { id: p.id, userId: p.id, displayName: p.name, username: p.name, avatar: p.avatar, bot: p.bot, host: index === 0,
               deckId: match.id, deckName: "Vintage Cube", commander: "", cards: p.deck.map((name) => ({ name, quantity: 1 })), ready: true };
           });
-          const lobby = { id: gameId, cubeId: cube.id, engine, name: `${cube.name} · round ${match.round}`, hostId: players[0].userId, format: "Vintage Cube", status: "in-game", privacy: "private", maxPlayers: 2, startingLife: 20, gameSeed: match.seed, players, messages: [], createdAt: Date.now() };
+          const lobby = { id: gameId, cubeId: cube.id, engine, name: `${cube.name} · round ${match.round} · game ${gameNumber}`, hostId: players[0].userId, format: "Vintage Cube", status: "in-game", privacy: "private", maxPlayers: 2, startingLife: 20, gameSeed, players, messages: [], createdAt: Date.now() };
           markActive(lobby);
           if (engine === "forge") forgeSessions.start(lobby);
           data.lobbies.push(lobby);
@@ -545,7 +553,7 @@ createServer(async (request, response) => {
             try { journals.discard(superseded); } catch (error) { console.error("Could not remove the archived Forge journal:", error.message); }
           }
         } else { markActive(cube); save(); }
-        return send(response, 200, { gameId, engine });
+        return send(response, 200, { gameId, engine, gameNumber, gameSeed: data.lobbies.find((lobby) => lobby.id === gameId)?.gameSeed ?? gameSeed });
       }
     }
 

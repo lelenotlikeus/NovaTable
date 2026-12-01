@@ -5,6 +5,28 @@ import { remoteApi } from "../../infrastructure/remoteApi";
 import { TableClosedError } from "../../../shared/table-idle.mjs";
 import { ForgeTable } from "./ForgeTable";
 
+it("keeps simultaneous trigger choices and their resolution order in a centered dialog", async () => {
+  const players = [{ id: "pilot", name: "Tara", local: true, commander: "", avatar: "T", cards: [] }];
+  const stack = [{ id: 20, description: "Older spell", source: "Opt" }];
+  const state = { status: "playing", type: "effect", prompt: 91, seat: "pilot", activeSeat: "pilot",
+    phase: "MAIN1", turn: 1, players: [], hand: [], stack, pending: false,
+    choices: ["order:0", "order:1", "confirmOrder"], labels: { "order:0": "Draw a card", "order:1": "Create a token" } };
+  vi.mocked(remoteApi).mockResolvedValue(state);
+  render(<ForgeTable gameId="center-triggers" players={players} mode="cube" lobbyName="Duel" onBack={() => {}} />);
+  const dialog = await screen.findByRole("dialog", { name: "Order simultaneous triggers" });
+  expect(within(dialog).getByRole("heading", { name: "Pick #1 to resolve" })).toBeVisible();
+  expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "Create a tokenDefault order", "Draw a cardDefault order",
+  ]);
+  vi.mocked(remoteApi).mockResolvedValue({ ...state, prompt: 92, choices: ["order:1", "confirmOrder", "undoChoice"], selection: ["Draw a card"] });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Draw a card" }));
+  await within(dialog).findByRole("heading", { name: "Pick #2 to resolve" });
+  expect(within(dialog).getAllByRole("listitem")[0]).toHaveTextContent(/^Draw a card$/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Confirm trigger order" }));
+  expect(remoteApi).toHaveBeenCalledWith("/games/center-triggers/forge", { method: "POST",
+    body: JSON.stringify({ type: "decision", prompt: 92, action: "confirmOrder" }) });
+});
+
 it("offers an exiled prepared spell and keeps opponent-controlled equipment beneath its host", async () => {
   const players = ["me", "rival"].map((id) => ({ id, name: id, local: id === "me", commander: "", avatar: id, cards: [] }));
   const card = (id: number, name: string) => ({ id, name, tapped: false });
@@ -241,7 +263,7 @@ it("opens public zones beside four battlefields and keeps hand, phase and stack 
   expect(graveyard).toHaveAttribute("aria-expanded", "true");
   const zone = within(screen.getByRole("complementary", { name: "Game tools" })).getByRole("region", { name: "west Graveyard" });
   expect(within(zone).getByRole("button", { name: "Inspect Lightning Bolt" })).toBeInTheDocument();
-  expect(screen.getByText("Top · resolves next")).toBeVisible();
+  expect(screen.getByText("Resolves next")).toBeVisible();
   expect(screen.getByText("Lunarch Veteran")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Your hand" })).getByRole("button", { name: "Inspect Sol Ring" })).toBeInTheDocument();
   fireEvent.click(within(zone).getByRole("button", { name: "Close zone" }));
@@ -777,7 +799,8 @@ it("mirrors the land rows and activates a permanent by clicking its card, withou
     printingId: "land-lanes", setCode: "TST", setName: "Test", collectorNumber: "1", releasedAt: "", artist: "" });
   try {
     const seats = players.map((player, i) => ({ id: player.id, life: 20, handCount: 4, libraryCount: 30,
-      battlefield: [{ id: i * 3 + 1, name: land, tapped: false }, { id: i * 3 + 2, name: "Sol Ring", tapped: false }],
+      battlefield: [{ id: i * 3 + 1, name: land, tapped: false }, { id: i * 3 + 2, name: "Sol Ring", tapped: false },
+        ...Array.from({ length: 10 }, (_, j) => ({ id: (i + 1) * 100 + j, name: "Swamp", tapped: false, land: true }))],
       graveyard: [], exile: [], command: [] }));
     const state = { status: "playing", type: "priority", prompt: 92, seat: "local", activeSeat: "local",
       phase: "MAIN1", turn: 2, players: seats, hand: [], stack: [], pending: false, choices: ["activate:2:0", "pass"] };
@@ -786,8 +809,12 @@ it("mirrors the land rows and activates a permanent by clicking its card, withou
     const local = within(await screen.findByLabelText("Tara permanents"));
     const remote = within(screen.getByLabelText("Robin permanents"));
     const ring = local.getByRole("button", { name: "Activate Sol Ring" });
-    await waitFor(() => expect(local.getAllByRole("button")).toEqual([ring, local.getByRole("button", { name: `Inspect ${land}` })]));
-    expect(remote.getAllByRole("button")).toEqual([remote.getByRole("button", { name: `Inspect ${land}` }), remote.getByRole("button", { name: "Inspect Sol Ring" })]);
+    const localLands = local.getByRole("group", { name: "Tara lands" });
+    const opposingLands = remote.getByRole("group", { name: "Robin lands" });
+    await waitFor(() => expect(within(localLands).getAllByRole("button")).toHaveLength(11));
+    expect(within(opposingLands).getAllByRole("button")).toHaveLength(11);
+    expect(local.getAllByRole("button")[0]).toBe(ring);
+    expect(remote.getAllByRole("button").at(-1)).toBe(remote.getByRole("button", { name: "Inspect Sol Ring" }));
     fireEvent.keyDown(ring, { key: "F10", shiftKey: true });
     expect(within(screen.getByRole("region", { name: "Card preview" })).getByText("Sol Ring")).toBeVisible();
     expect(vi.mocked(remoteApi).mock.calls.some(([path, request]) => path === "/games/lanes/forge" && request?.method === "POST")).toBe(false);

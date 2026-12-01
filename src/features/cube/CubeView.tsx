@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { DragEvent } from "react";
 import { createPortal } from "react-dom";
-import { basicLands, type CubeView as CubeSession, type CubeMatch } from "../../../shared/cube.mjs";
+import { Minus, Plus } from "lucide-react";
+import { basicLands, cubeGameId, cubeGameNumber, cubeGameSeed, type CubeView as CubeSession, type CubeMatch } from "../../../shared/cube.mjs";
 import vintageCube from "../../../shared/vintage-cube.json";
 import { TABLE_CLOSED_MESSAGE, TableClosedError } from "../../../shared/table-idle.mjs";
 import type { GameSetupPlayer, ManaColor } from "../../domain/commander/types";
@@ -21,7 +23,7 @@ export function CubeView({ user, onStandings }: { user: UserProfile; onStandings
   const [recent, setRecent] = useState<Array<{ id: string; name: string; phase: string }>>([]);
   const [name, setName] = useState("Vintage Cube Night"); const [size, setSize] = useState(8); const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [hover, setHover] = useState<string | null>(null);
-  const [match, setMatch] = useState<{ players: GameSetupPlayer[]; gameId: string; seed: number; engine?: "forge" | "tabletop" } | null>(null);
+  const [match, setMatch] = useState<{ players: GameSetupPlayer[]; matchId: string; gameId: string; number: number; seed: number; engine?: "forge" | "tabletop" } | null>(null);
   const lastEdit = useRef<{ id: string; at: number } | null>(null);
   function closeExpired(id: string | null) {
     if (id && localStorage.getItem(savedKey) !== id) return;
@@ -81,7 +83,7 @@ export function CubeView({ user, onStandings }: { user: UserProfile; onStandings
   async function play(m: CubeMatch) {
     if (!cube) return;
     if (cube.engine !== "forge" && !m.decks) throw new Error("Your match decks are unavailable.");
-    const { gameId, engine } = await enterCubeMatch(cube.id, m.id);
+    const { gameId, engine, gameNumber, gameSeed } = await enterCubeMatch(cube.id, m.id);
     const players = await Promise.all(m.players.filter((id): id is string => Boolean(id)).map(async (id) => {
       const seat = cube.players.find((p) => p.id === id)!;
       const player = { id, name: seat.name, avatar: seat.avatar, commander: "", local: id === user.id };
@@ -92,12 +94,16 @@ export function CubeView({ user, onStandings }: { user: UserProfile; onStandings
         manaColors: [...colors].filter((c) => "WUBRG".includes(c)) as ManaColor[],
         cards: names.map((name, i) => ({ name, quantity: 1, manaCost: records[i]?.manaCost ?? "" })) };
     }));
-    if (localStorage.getItem(savedKey) === cube.id) setMatch({ players, gameId, seed: m.seed, engine });
+    if (localStorage.getItem(savedKey) === cube.id) setMatch({ players, matchId: m.id, gameId,
+      number: gameNumber ?? cubeGameNumber(m), seed: gameSeed ?? cubeGameSeed(m), engine });
   }
   if (match) {
-    const lobbyName = `${cube?.name} · Cube duel`;
+    const series = cube?.matches.find((m) => m.id === match.matchId);
+    const score = match.players.map(({ name, id }) => `${name} ${series?.gameWins?.[id] ?? 0}`).join(" – ");
+    const lobbyName = `${cube?.name} · Game ${match.number} of 3`;
     return createPortal(match.engine === "forge"
-      ? <ForgeTable key={match.gameId} gameId={match.gameId} players={match.players} lobbyName={lobbyName} mode="cube" onBack={() => setMatch(null)} />
+      ? <ForgeTable key={match.gameId} gameId={match.gameId} players={match.players} lobbyName={lobbyName} mode="cube"
+          cubeSeries={{ score, game: match.number, winner: series?.winnerId, canContinue: !!series && cubeGameId(series) !== match.gameId }} onBack={() => setMatch(null)} />
       : <CommanderBoard key={match.gameId} {...match} cubeId={cube?.id} startingLife={20} lobbyName={lobbyName} onLeave={() => setMatch(null)} />, document.body);
   }
   const drafting = cube?.phase === "drafting";
@@ -136,18 +142,17 @@ export function CubeView({ user, onStandings }: { user: UserProfile; onStandings
       {cube.phase === "building" && <CubeDeckBuilder key={cube.id} pool={cube.me.pool} initialDeck={cube.me.deck} storageKey={`${savedKey}.deck.${cube.id}`} submitted={cube.me.ready} busy={busy} onEdit={deckEdited} onArtwork={openArtworkMenu} onSubmit={(cards) => void attempt(() => act({ type: "deck", cards }))} />}
       {(cube.phase === "playing" || cube.phase === "finished") && <section className="cube-bracket">
         <h2>{cube.championId ? `Champion · ${cube.players.find((p) => p.id === cube.championId)?.name}` : "Tournament bracket"}</h2>
-        <p>{cube.engine === "forge" ? "Single elimination · 20 life · Forge records the winner. Draws are replayed." : "One game per match · 20 life · both players confirm the winner."}</p>
+        <p>Single elimination · Best of 3 · First to two game wins. {cube.engine === "forge" ? "Forge records each result. Draws are replayed." : "Both players confirm each game result."}</p>
         <div className="cube-rounds">{[...new Set(cube.matches.map((m) => m.round))].map((round) => <section key={round}>
           <h3>Round {round}</h3>
           {cube.matches.filter((m) => m.round === round).map((m) => <article key={m.id} className="card-panel">
             {m.players.map((id, i) => <strong key={id ?? i} className={id && m.winnerId === id ? "cube-winner" : ""}>
-              {id ? cube.players.find((p) => p.id === id)?.name : "BYE"}{id && m.winnerId === id ? " · winner" : ""}
+              {id ? cube.players.find((p) => p.id === id)?.name : "BYE"}{id && m.players[1] && (!m.winnerId || m.gameWins) ? ` · ${m.gameWins?.[id] ?? 0}` : ""}{id && m.winnerId === id ? " · winner" : ""}
             </strong>)}
             {!m.winnerId && m.players.includes(user.id) && <>
-              {m.gameNumber && m.gameNumber > 1 && <small>Game {m.gameNumber}</small>}
-              <button disabled={busy} onClick={() => void attempt(() => play(m))}>{cube.engine === "forge" ? "Enter Forge duel" : "Enter / resume duel"}</button>
-              {cube.engine !== "forge" && <><small>Report winner — both players must agree</small>
-                {m.players.map((id) => <button disabled={busy} key={id} onClick={() => void attempt(() => act({ type: "result", matchId: m.id, winnerId: id }))}>
+              <button disabled={busy} onClick={() => void attempt(() => play(m))}>Enter Game {cubeGameNumber(m)}</button>
+              {cube.engine !== "forge" && <><small>Report Game {cubeGameNumber(m)} winner — both players must agree</small>
+                {m.players.map((id) => <button disabled={busy} key={id} onClick={() => void attempt(() => act({ type: "result", matchId: m.id, gameId: cubeGameId(m), winnerId: id }))}>
                   Winner: {cube.players.find((p) => p.id === id)?.name}{m.votes[user.id] === id ? " · your vote" : ""}
                 </button>)}
                 {Object.keys(m.votes).length > 0 && <small role="status">{Object.keys(m.votes).length} confirmation(s); waiting for agreement.</small>}
@@ -169,11 +174,13 @@ export function CubeView({ user, onStandings }: { user: UserProfile; onStandings
 
 type ArtworkHandler = ReturnType<typeof useCardArtworkMenu>["openArtworkMenu"];
 
-function CubeCard({ name, onClick, onHover, onArtwork, disabled, label }: { name: string; onClick: () => void; onHover: (name: string) => void; onArtwork: ArtworkHandler; disabled?: boolean; label?: string }) {
+function CubeCard({ name, onClick, onHover, onArtwork, disabled, label, quantity, onDragStart, onDragEnd }: { name: string; onClick: () => void; onHover: (name: string) => void; onArtwork: ArtworkHandler; disabled?: boolean; label?: string; quantity?: number; onDragStart?: (event: DragEvent<HTMLButtonElement>) => void; onDragEnd?: () => void }) {
   const record = useCardRecord(name);
-  return <button className="cube-card" disabled={disabled} aria-label={label ?? name} onClick={onClick} onMouseEnter={() => onHover(name)} onFocus={() => onHover(name)}
+  return <button type="button" className="cube-card" disabled={disabled} aria-label={label ?? name} onClick={onClick} onMouseEnter={() => onHover(name)} onFocus={() => onHover(name)}
+    draggable={!disabled && !!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}
     onContextMenu={(event) => onArtwork(name, event)} onKeyDown={(event) => onArtwork(name, event)}>
-    {record?.imageUrl && <img key={record.imageUrl} loading="lazy" src={record.imageUrl} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
+    {record?.imageUrl && <img key={record.imageUrl} loading="lazy" src={record.imageUrl} alt="" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />}
+    {quantity !== undefined && <span className="cube-card-quantity" aria-hidden="true">×{quantity}</span>}
     <span className="cube-card-name">{name}</span>
   </button>;
 }
@@ -182,34 +189,95 @@ function CubePreview({ name }: { name: string | null }) {
   return <aside className="cube-preview" aria-label="Card preview">{name ? <>{record?.imageUrl && <img src={record.imageUrl} alt={`${name} preview`} />}<h3>{name}</h3>{record?.typeLine && <small>{record.typeLine}</small>}<p>{record?.oracleText ?? "Card text unavailable."}</p></> : <p>Hover or focus a card to inspect it.</p>}</aside>;
 }
 function CubeDeckBuilder({ pool, initialDeck, storageKey, submitted, busy, onEdit, onArtwork, onSubmit }: { pool: string[]; initialDeck: string[]; storageKey: string; submitted: boolean; busy: boolean; onEdit: () => void; onArtwork: ArtworkHandler; onSubmit: (cards: string[]) => void }) {
-  const [saved] = useState<string[]>(() => { try { const value = JSON.parse(localStorage.getItem(storageKey) || "null"); if (Array.isArray(value) && value.length <= 100 && value.every((name) => typeof name === "string" && (pool.includes(name) || basicLands.includes(name)))) return value; } catch { /* Use the last submitted deck if a local draft cannot be read. */ } return initialDeck; });
+  const [saved] = useState<string[]>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(storageKey) || "null");
+      const cards = Array.isArray(value) ? (value.length ? value : null) : value?.cards;
+      if (Array.isArray(cards) && cards.length <= 100 && cards.every((name) => typeof name === "string" && (pool.includes(name) || basicLands.includes(name)))) return cards;
+    } catch { /* Fall back to the submitted deck or the whole draft pool. */ }
+    return initialDeck.length ? initialDeck : pool;
+  });
   const [main, setMain] = useState<string[]>(() => saved.filter((name) => !basicLands.includes(name))); const [basics, setBasics] = useState<Record<string, number>>(() => Object.fromEntries(basicLands.map((name) => [name, saved.filter((card) => card === name).length]))); const [hover, setHover] = useState<string | null>(null); const [text, setText] = useState(""); const [error, setError] = useState("");
+  const [dragging, setDragging] = useState<string | null>(null);
+  const sideboard = pool.filter((name) => !basicLands.includes(name) && !main.includes(name));
+  const landCount = basicLands.reduce((count, name) => count + (basics[name] ?? 0), 0);
+  const count = main.length + landCount;
   const cards = [...main, ...basicLands.flatMap((name) => Array.from({ length: basics[name] || 0 }, () => name))];
-  useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(cards)); } catch { setError("Local deck draft could not be saved. Submit before leaving this screen."); } }, [main, basics, storageKey]);
+  useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify({ cards })); } catch { setError("Local deck draft could not be saved. Submit before leaving this screen."); } }, [main, basics, storageKey]);
+  function moveCard(name: string, intoMain: boolean) {
+    if (busy || (intoMain && count >= 100) || main.includes(name) === intoMain) return;
+    onEdit();
+    setMain((old) => intoMain ? [...old, name] : old.filter((card) => card !== name));
+  }
+  function adjustLand(name: string, delta: number) {
+    if (busy || (delta > 0 && count >= 100) || (delta < 0 && !basics[name])) return;
+    onEdit();
+    setBasics((old) => ({ ...old, [name]: (old[name] ?? 0) + delta }));
+  }
+  function dropZone(intoMain: boolean) {
+    const valid = !busy && dragging !== null && main.includes(dragging) !== intoMain && (!intoMain || count < 100);
+    return { "data-drop-active": valid || undefined,
+      onDragOver: (event: DragEvent) => { if (valid) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } },
+      onDrop: (event: DragEvent) => {
+        if (!valid || !dragging) return;
+        event.preventDefault(); moveCard(dragging, intoMain); setDragging(null);
+      }
+    };
+  }
+  function buildCard(name: string, inMain: boolean) {
+    return <CubeCard key={name} name={name} disabled={busy || (!inMain && count >= 100)} onHover={setHover} onArtwork={onArtwork}
+      label={`Move ${name} to ${inMain ? "sideboard" : "main deck"}`}
+      onClick={() => moveCard(name, !inMain)}
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/plain", name);
+        event.dataTransfer.effectAllowed = "move"; setDragging(name);
+      }} onDragEnd={() => setDragging(null)} />;
+  }
   function importText() {
     try {
-      const parsed = parseDeckList(text); const next = parsed.flatMap((entry) => Array.from({ length: entry.quantity }, () => entry.name));
-      if (next.length > 100) throw new Error("Maximum 100 cards.");
+      const parsed = parseDeckList(text);
+      if (parsed.reduce((total, entry) => total + entry.quantity, 0) > 100) throw new Error("Maximum 100 cards.");
+      const next = parsed.flatMap((entry) => Array.from({ length: entry.quantity }, () => entry.name));
       const available = [...pool]; const lands: Record<string, number> = {};
       for (const name of next) { if (basicLands.includes(name)) { lands[name] = (lands[name] || 0) + 1; continue; } const index = available.indexOf(name); if (index < 0) throw new Error(`Not in your pool: ${name}`); available.splice(index, 1); }
-      setMain(next.filter((name) => !basicLands.includes(name))); setBasics(lands); setError("");
+      onEdit(); setMain(next.filter((name) => !basicLands.includes(name))); setBasics(lands); setError("");
     } catch (e) { setError(e instanceof Error ? e.message : "Invalid deck list."); }
   }
-  return <section className="cube-builder" onChangeCapture={onEdit}>
+  return <section className="cube-builder">
     <header className="cube-stage"><div><span className="kicker">Vintage Cube · Deck building</span>
-      <h2>Build your deck <small>{cards.length} / 40 minimum</small></h2></div>
-      <button className="cube-submit" disabled={busy || cards.length < 40 || cards.length > 100} onClick={() => onSubmit(cards)}>Submit {cards.length}-card deck</button>
+      <h2>Build your deck <small>{count} / 40 minimum</small></h2></div>
+      <button className="cube-submit" disabled={busy || count < 40 || count > 100} onClick={() => onSubmit(cards)}>Submit {count}-card deck</button>
     </header>
     {submitted && <p role="status">Deck submitted — waiting for the other drafters. You may resubmit while deck building is open.</p>}
-    <fieldset className="cube-basics"><legend>Basic lands <small>· unlimited</small></legend>
-      {basicLands.map((name) => <label key={name}>{name}<input type="number" min={0} max={60} value={basics[name] || 0} onChange={(e) => setBasics({ ...basics, [name]: Math.max(0, Math.min(60, Math.trunc(Number(e.target.value) || 0))) })} /></label>)}
+    <fieldset className="cube-basics"><legend>Basic lands <small>· {landCount} in your deck</small></legend>
+      {basicLands.map((name, i) => <div key={name} className="cube-land-control" role="group" aria-label={name}>
+        <div><img src={`https://svgs.scryfall.io/card-symbols/${"WUBRGC"[i]}.svg`} alt="" /><strong>{name}</strong></div>
+        <div className="cube-land-stepper">
+          <button type="button" aria-label={`Remove one ${name}`} disabled={busy || !basics[name]} onClick={() => adjustLand(name, -1)}><Minus size={16} aria-hidden="true" /></button>
+          <output aria-label={`${name} count`}>{basics[name] ?? 0}</output>
+          <button type="button" aria-label={`Add one ${name}`} disabled={busy || count >= 100} onClick={() => adjustLand(name, 1)}><Plus size={16} aria-hidden="true" /></button>
+        </div>
+      </div>)}
     </fieldset>
     <div className="cube-build-layout">
-      <section><h3>Drafted pool · click to add / remove</h3><div className="cube-card-grid">{pool.map((name) => <div key={name} className={main.includes(name) ? "cube-in-deck" : ""}><CubeCard name={name} disabled={busy} onHover={setHover} onArtwork={onArtwork} onClick={() => { onEdit(); setMain((old) => old.includes(name) ? old.filter((card) => card !== name) : [...old, name]); }} label={`${main.includes(name) ? "Remove" : "Add"} ${name}`} /></div>)}</div></section>
-      <section className="cube-main-deck"><h3>Main deck · {cards.length}</h3>
-        {main.map((name) => <button key={name} onClick={() => { onEdit(); setMain((old) => old.filter((card) => card !== name)); }} onMouseEnter={() => setHover(name)} onFocus={() => setHover(name)}>{name} <span>−</span></button>)}
-        <details><summary>Import main deck as text</summary><textarea aria-label="Cube deck text" placeholder={'1 Black Lotus\n1 Sol Ring\n8 Island'} value={text} onChange={(e) => setText(e.target.value)} /><button onClick={importText}>Replace main deck from text</button></details>{error && <p className="cube-error" role="alert">{error}</p>}
-      </section><CubePreview name={hover} />
+      <section className="cube-deck-zone cube-main-deck" aria-label="Main deck" {...dropZone(true)}>
+        <h3>Main deck <span>{count}</span></h3>
+        <p>Keep the cards you want to play. Drag or click the others to move them to the sideboard.</p>
+        <div className="cube-card-grid">
+          {basicLands.filter((name) => basics[name] > 0).map((name) => <CubeCard key={name} name={name} quantity={basics[name]}
+            label={`${name} ×${basics[name]} · remove one`} disabled={busy} onClick={() => adjustLand(name, -1)} onHover={setHover} onArtwork={onArtwork} />)}
+          {main.map((name) => buildCard(name, true))}
+        </div>
+        {!count && <p>Drop drafted cards here or add basic lands above.</p>}
+      </section>
+      <section className="cube-deck-zone cube-sideboard" aria-label="Sideboard" {...dropZone(false)}>
+        <h3>Sideboard <span>{sideboard.length}</span></h3>
+        <p>Drop cards here to leave them out. Drag or click a card to put it back.</p>
+        {sideboard.length > 0 && <div className="cube-card-grid">{sideboard.map((name) => buildCard(name, false))}</div>}
+      </section>
+      <CubePreview name={hover} />
     </div>
+    <details className="cube-import"><summary>Import main deck as text</summary><textarea aria-label="Cube deck text" placeholder={'1 Black Lotus\n1 Sol Ring\n8 Island'} value={text} onChange={(e) => setText(e.target.value)} /><button type="button" disabled={busy} onClick={importText}>Replace main deck from text</button></details>
+    {error && <p className="cube-error" role="alert">{error}</p>}
   </section>;
 }
