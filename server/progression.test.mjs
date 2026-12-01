@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { confirmResult, leagueLeaderboard, leagueRank, settleForgeCommander } from "./progression.mjs";
+import { confirmResult, cubeLeaderboard, leagueLeaderboard, leagueRank, settleForgeCommander } from "./progression.mjs";
 
 const accounts = [0, 1, 2, 3].map((id) => ({ user: { id: `p${id}`, email: `p${id}@example.com` } }));
 const lobby = { players: accounts.map(({ user }) => ({ userId: user.id })) };
@@ -55,4 +55,24 @@ const finalist = (id, username, points, wins, verifiedGames = 3, email = "p@exam
 const board = leagueLeaderboard([finalist("bot-1", "bot", 1000, 10), finalist("user-fake", "fake", 500, 9, 3, "demo@test.INVALID"),
   finalist("user-a", "amy", 100, 4), finalist("user-b", "bob", 100, 5), finalist("user-c", "chris", 100, 5), finalist("user-d", "dan", 120, 6, 2)]);
 assert.deepEqual(board.map((user) => user.username), ["bob", "chris", "amy"]);
+
+const draft = { id: "cube", engine: "forge", phase: "finished", archived: true, championId: "p0",
+  players: ["p0", "p1", "p2"].map((id) => ({ id })), matches: [
+    { id: "bye", players: ["p0", null], winnerId: "p0" },
+    { id: "semi", players: ["p1", "p2"], winnerId: "p1", gameNumber: 2 },
+    { id: "final", players: ["p0", "p1"], winnerId: "p0" },
+  ] };
+const duel = (matchId, winner) => ({ forgeMatch: { cubeId: draft.id, matchId }, forgeResult: { winner } });
+const matches = { semi: duel("semi", ""), "semi-game-2": duel("semi", "p1"), final: duel("final", "p0") };
+const cubeRows = cubeLeaderboard(accounts, { cube: draft }, matches);
+assert.deepEqual(cubeRows.map(({ user, titles, wins, losses }) => [user.id, titles, wins, losses]), [
+  ["p0", 1, 1, 0], ["p1", 0, 1, 1], ["p2", 0, 0, 1],
+]);
+assert.deepEqual(cubeLeaderboard(accounts, { cube: { ...draft, engine: "tabletop" } }, matches), []);
+assert.deepEqual(cubeLeaderboard(accounts, { cube: { ...draft, phase: "playing" } }, matches), []);
+assert.deepEqual(cubeLeaderboard(accounts, { cube: { ...draft, players: [...draft.players, { id: "p3", bot: true }] } }, matches), []);
+assert.deepEqual(cubeLeaderboard(accounts.slice(0, 2), { cube: draft }, matches), []);
+assert.deepEqual(cubeLeaderboard(accounts, { cube: draft }, { ...matches, final: duel("final", "p1") }), []);
+assert.deepEqual(cubeLeaderboard(accounts, { cube: draft }, { ...matches, final: { ...matches.final, interruptedAt: 12345 } }), []);
+assert.equal(accounts[0].user.leaguePoints, 70);
 console.log("Progression: tabletop XP, Forge-only points, eligibility, duplicate rewards, standings and rank tiers passed");

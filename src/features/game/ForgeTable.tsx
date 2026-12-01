@@ -11,7 +11,7 @@ import { leagueRankDetail, RankBadge } from "../platform/RankBadge";
 import { FullscreenButton } from "../shell/FullscreenButton";
 import "./forge-table.css";
 
-interface Card { id: number; name: string; tapped: boolean; power?: number; toughness?: number; counters?: Record<string, number>; chosenColors?: string[]; protection?: string[] }
+interface Card { id: number; name: string; tapped: boolean; power?: number; toughness?: number; counters?: Record<string, number>; chosenColors?: string[]; protection?: string[]; attachedTo?: number; prepared?: boolean }
 type CommanderInfo = { id: number; name: string; tax: number };
 type CommanderHit = { commanderId: number; owner: string; name: string; damage: number };
 const manaNames = { W: "white", U: "blue", B: "black", R: "red", G: "green", C: "colorless" };
@@ -345,7 +345,7 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
     key ? { label: `Target ${name}`, run: () => choose(key), Icon: Crosshair } : undefined;
   const selectAction = (key: string | undefined, name: string): BoardAction | undefined =>
     key ? { label: `Select ${name}`, run: () => choose(key), Icon: Check } : undefined;
-  const renderCard = (card: Card, zone: "field" | "public" | "hand" = "field") => <ForgeCard key={card.id} card={card} battlefield={zone === "field"}
+  const renderCard = (card: Card, zone: "field" | "public" | "hand" = "field", offset?: number) => <ForgeCard key={card.id} card={card} battlefield={zone === "field"} offset={offset}
     choices={priority ? playable(card.id) : []} labels={game?.labels} combatMarks={zone === "field" ? combatMarks.get(card.id) : undefined}
     action={(zone === "field" ? combatCardAction(card) : undefined) ?? selectAction(pickCard(card.id), card.name)
       ?? (zone === "hand" ? undefined : targetAction(targetForCard(card.id), card.name))}
@@ -353,12 +353,30 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
     onArtwork={openArtworkMenu}
     onInspect={(value, open) => { setFocus(value); if (open) { setHoverCard(null); showInspector(); } }} onPlay={choose} disabled={submitting}
     onOptions={(source) => { if (game) setActionCard({ id: card.id, name: card.name, prompt: game.prompt, table: tableId, source }); }} />;
+  const field = ordered.flatMap((seat) => seat.battlefield);
+  const fieldIds = new Set(field.map((card) => card.id));
+  const attachments = new Map<number, Card[]>();
+  for (const card of field) {
+    if (card.attachedTo == null || !fieldIds.has(card.attachedTo)) continue;
+    const stack = attachments.get(card.attachedTo) ?? [];
+    stack.push(card);
+    attachments.set(card.attachedTo, stack);
+  }
+  const publicPlays = priority ? ordered.flatMap((seat) => (["exile", "graveyard", "command"] as const)
+    .flatMap((key) => seat[key].flatMap((card) => playable(card.id).map((choice) => ({ card, key, choice }))))) : [];
   function renderField(seat: Seat) {
-    const ground = seat.battlefield.filter((card) => card.power == null && lands.has(card.name));
-    const other = seat.battlefield.filter((card) => !ground.includes(card));
+    const roots = seat.battlefield.filter((card) => card.attachedTo == null || !fieldIds.has(card.attachedTo));
+    const ground = roots.filter((card) => card.power == null && lands.has(card.name));
+    const other = roots.filter((card) => !ground.includes(card));
     const lanes = seat.id === localId ? [other, ground] : [ground, other];
     return lanes.filter((lane) => lane.length).flatMap((lane, i) =>
-      [...(i ? [<span className="forge-field-divider" key="divider" aria-hidden="true" />] : []), ...lane.map((card) => renderCard(card))]);
+      [...(i ? [<span className="forge-field-divider" key="divider" aria-hidden="true" />] : []), ...lane.map((card) => {
+        const attached = attachments.get(card.id);
+        if (!attached?.length) return renderCard(card);
+        return <div key={card.id} className="forge-attachment-stack" role="group" aria-label={`${card.name} and attachments`}>
+          {[...attached, card].map((item, index) => renderCard(item, "field", index * 24))}
+        </div>;
+      })]);
   }
   const inlineTargets = new Set([
     ...ordered.flatMap((seat) => [targetForSeat(seat.id) ?? pickSeat(seat.forgeId), ...seat.battlefield.map((card) => targetForCard(card.id) ?? pickCard(card.id))]),
@@ -432,6 +450,15 @@ export function ForgeTable({ gameId, players, lobbyName, onBack, mode = "preview
         <aside className="forge-side" aria-label="Game tools">
           {duel && renderRailSeat(ordered[0])}
           {notice}
+          {publicPlays.length > 0 && <section className="forge-public-plays" aria-label="Playable outside your hand">
+            <h2>Playable outside your hand</h2>
+            {publicPlays.map(({ card, key, choice }) => <button key={choice} type="button" className="secondary-button"
+              onFocus={() => setFocus(card.name)} onMouseEnter={() => setFocus(card.name)}
+              disabled={submitting} onClick={() => choose(choice)}>
+              {playable(card.id).length > 1 ? game.labels?.[choice] || `${playLabel(choice)} ${card.name}` : `${playLabel(choice)} ${card.name}`}
+              <small>{zoneNames[key]}</small>
+            </button>)}
+          </section>}
           <section ref={stackPanel} className="forge-stack"><h2>Stack <span>{game.stack.length}</span></h2>{game.stack.length ? <ol>{game.stack.map((item, index) => {
             const target = targetForStack(item.id);
             const targetName = target && (item.source || label(game.labels?.[target] ?? item.description));
@@ -609,9 +636,13 @@ function ForgeEntrance({ progress }: { progress: 24 | 64 | 100 }) {
 function ForgeSeatHeader({ seat, name, local, active, action, disabled }: { seat: Seat; name: string; local: boolean; active: boolean; action?: BoardAction; disabled?: boolean }) {
   const life = <>{seat.life} <small>life</small></>;
   const counters = Object.entries(seat.counters ?? {}).filter(([, count]) => count > 0);
+  const manaTotal = Object.values(seat.mana ?? {}).reduce((total, amount) => total + amount, 0);
   return <header><div className="forge-seat-identity"><div className="forge-seat-title"><strong title={name}>{name}</strong>
     {(local || active) && <span className="forge-seat-tag">{local ? active ? "Your turn" : "You" : "Active"}</span>}
-    {seat.mana && Object.keys(seat.mana).length > 0 && <div className="mana-pool" role="group" aria-label="Mana pool">{(Object.keys(manaNames) as (keyof typeof manaNames)[]).map((color) => seat.mana?.[color] ? <span key={color} role="img" aria-label={`${seat.mana[color]} ${manaNames[color]} mana`} title={`${seat.mana[color]} ${manaNames[color]} mana`}><img src={`https://svgs.scryfall.io/card-symbols/${color}.svg`} alt="" /><b>{seat.mana[color]}</b></span> : null)}</div>}</div>
+    {(local || manaTotal > 0) && <div className="mana-pool" role="group" aria-label="Mana pool">
+      <small className="forge-mana-total">Mana <strong>{manaTotal}</strong></small>
+      {(Object.keys(manaNames) as (keyof typeof manaNames)[]).map((color) => seat.mana?.[color] ? <span key={color} role="img" aria-label={`${seat.mana[color]} ${manaNames[color]} mana`} title={`${seat.mana[color]} ${manaNames[color]} mana`}><img src={`https://svgs.scryfall.io/card-symbols/${color}.svg`} alt="" /><b>{seat.mana[color]}</b></span> : null)}
+    </div>}</div>
     <div className="forge-seat-meta"><small>{seat.handCount} in hand</small>
       {counters.length > 0 && <span role="group" aria-label={`${name} counters`} className="forge-seat-counters">
         {counters.map(([kind, count]) => <span key={kind}>{count} {kind}</span>)}
@@ -701,7 +732,7 @@ function ForgeAmount({ max, disabled, onChoose }: { max: number; disabled: boole
 
 const playLabel = (choice: string) => choice.startsWith("land:") ? "Play land" : choice.startsWith("activate:") ? "Activate" : "Cast";
 
-function ForgeCard({ card, battlefield, choices, labels, disabled, onPlay, onOptions, onHover, onInspect, onArtwork, action, combatMarks = [] }: { card: Card; battlefield: boolean; choices: string[]; labels?: Record<string, string>; disabled: boolean; onPlay: (choice: string) => void; onOptions: (source: HTMLButtonElement) => void; onHover: (name: string, source?: HTMLElement) => void; onInspect: (name: string, open?: boolean) => void; onArtwork: ArtworkHandler; action?: BoardAction; combatMarks?: CombatMark[] }) {
+function ForgeCard({ card, battlefield, offset, choices, labels, disabled, onPlay, onOptions, onHover, onInspect, onArtwork, action, combatMarks = [] }: { card: Card; battlefield: boolean; offset?: number; choices: string[]; labels?: Record<string, string>; disabled: boolean; onPlay: (choice: string) => void; onOptions: (source: HTMLButtonElement) => void; onHover: (name: string, source?: HTMLElement) => void; onInspect: (name: string, open?: boolean) => void; onArtwork: ArtworkHandler; action?: BoardAction; combatMarks?: CombatMark[] }) {
   const record = useCardRecord(card.name === "Face down" ? "" : card.name);
   const src = card.name === "Face down" ? "/magic-card-back.png" : record?.imageUrl;
   const combatMark = combatMarks[0];
@@ -711,14 +742,15 @@ function ForgeCard({ card, battlefield, choices, labels, disabled, onPlay, onOpt
   const counterText = counters.map(([type, count]) => `${count} ${type}`).join(", ");
   const chosenColors = card.chosenColors?.join(", ");
   const protection = card.protection?.join(", ");
-  const onlyChoice = choices.length === 1 ? choices[0] : undefined;
+  const onlyChoice = choices.length === 1 && !/^cast:\d+:\d+:\d+$/.test(choices[0]) ? choices[0] : undefined;
   const landLabel = onlyChoice?.startsWith("land:") ? labels?.[onlyChoice] : undefined;
   const primary = action?.label ?? (onlyChoice ? landLabel && landLabel !== "Play land" ? landLabel : `${playLabel(onlyChoice)} ${card.name}`
     : choices.length ? `Choose action for ${card.name}` : `Inspect ${card.name}`);
-  return <article className={`forge-card ${card.tapped ? "forge-tapped" : ""}`} data-forge-entry={battlefield ? `field:${card.id}` : undefined}>
+  return <article className={`forge-card ${card.tapped ? "forge-tapped" : ""}`} data-forge-entry={battlefield ? `field:${card.id}` : undefined}
+    style={offset === undefined ? undefined : { marginInlineStart: offset }}>
     <button type="button" className={`forge-card-face${action ? " forge-target" : ""}${choices.length ? " forge-playable" : ""}`}
       disabled={disabled && (Boolean(action) || choices.length > 0)} title={onlyChoice ? labels?.[onlyChoice] : undefined}
-      aria-pressed={action?.selected} aria-label={`${primary}${card.tapped ? ", tapped" : ""}${card.power != null && card.toughness != null ? `, ${card.power}/${card.toughness}` : ""}${combatText ? `, ${combatText}` : ""}${counterText ? `, counters: ${counterText}` : ""}${chosenColors ? `, chosen colors: ${chosenColors}` : ""}${protection ? `, protection from ${protection}` : ""}`}
+      aria-pressed={action?.selected} aria-label={`${primary}${card.tapped ? ", tapped" : ""}${card.prepared ? ", prepared" : ""}${card.power != null && card.toughness != null ? `, ${card.power}/${card.toughness}` : ""}${combatText ? `, ${combatText}` : ""}${counterText ? `, counters: ${counterText}` : ""}${chosenColors ? `, chosen colors: ${chosenColors}` : ""}${protection ? `, protection from ${protection}` : ""}`}
       onFocus={() => onInspect(card.name)} onMouseEnter={(event) => onHover(card.name, event.currentTarget)} onMouseLeave={() => onHover("")}
       onContextMenu={(event) => { onInspect(card.name, true); onArtwork(card.name, event); }}
       onKeyDown={(event) => {
@@ -738,7 +770,8 @@ function ForgeCard({ card, battlefield, choices, labels, disabled, onPlay, onOpt
       {combatMark && <span className="forge-card-combat-mark" aria-hidden="true">
         <CombatMarkIcon size={13} />{combatMark.group}{combatMarks.length > 1 && `+${combatMarks.length - 1}`}
       </span>}
-      {(chosenColors || protection || counters.length > 0 || card.power != null && card.toughness != null) && <span className="forge-card-stats" aria-hidden="true">
+      {(card.prepared || chosenColors || protection || counters.length > 0 || card.power != null && card.toughness != null) && <span className="forge-card-stats" aria-hidden="true">
+        {card.prepared && <span className="forge-card-prepared">Prepared</span>}
         {protection && <span className="forge-card-protection" title={`Protection from ${protection}`}><Shield size={11} /><span>{protection}</span></span>}
         {chosenColors && <span className="forge-card-colors" title={`Chosen colors: ${chosenColors}`}>{chosenColors}</span>}
         {counters.length > 0 && <span className="forge-card-counters" title={counterText}>

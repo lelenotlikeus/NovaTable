@@ -7,6 +7,13 @@ export interface LeagueRank {
   nextTier: LeagueTier | null;
   pointsToNext: number | null;
 }
+export interface CubeStanding {
+  player: UserProfile;
+  position: number;
+  titles: number;
+  wins: number;
+  losses: number;
+}
 export type LobbyFormat =
   | "Commander"
   | "Standard"
@@ -135,6 +142,12 @@ export interface Friendship {
   fromId: string;
   toId: string;
   status: "pending" | "accepted";
+}
+
+export interface FriendSnapshot {
+  friends: UserProfile[];
+  requests: { friendship: Friendship; user: UserProfile }[];
+  sent: UserProfile[];
 }
 
 export interface LobbyInvite {

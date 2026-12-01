@@ -37,6 +37,7 @@ New-Item -ItemType Directory -Force -Path $release, $downloads, $updates | Out-N
 Copy-Item (Join-Path $projectRoot "site\*") $release -Recurse -Force
 Copy-Item (Join-Path $projectRoot "public\novatable-logo.svg") $release -Force
 Copy-Item (Join-Path $projectRoot "public\magic-card-back.png") $release -Force
+Copy-Item (Join-Path $projectRoot "public\astral-table.webp") $release -Force
 Copy-Item $bundle (Join-Path $downloads "NovaTable_${version}_x64-setup.exe") -Force
 Copy-Item $bundle (Join-Path $downloads "NovaTable-latest_x64-setup.exe") -Force
 
@@ -59,7 +60,7 @@ $sshOptions = @("-i", $IdentityFile, "-o", "IdentitiesOnly=yes", "-o", "StrictHo
 $remotePublic = "${SshTarget}:/opt/novatable/public"
 ssh @sshOptions $SshTarget "mkdir -p /opt/novatable/public/downloads /opt/novatable/public/updates"
 if ($LASTEXITCODE -ne 0) { throw "Cannot reach release host." }
-$siteFiles = @("index.html", "styles.css", "site.js", "novatable-logo.svg", "magic-card-back.png", "gameplay-preview.webp") |
+$siteFiles = @("index.html", "styles.css", "site.js", "novatable-logo.svg", "magic-card-back.png", "gameplay-preview.webp", "astral-table.webp", "novatable-social.jpg") |
   ForEach-Object { Join-Path $release $_ }
 scp @sshOptions @siteFiles "$remotePublic/"
 if ($LASTEXITCODE -ne 0) { throw "Site upload failed." }

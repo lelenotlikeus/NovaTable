@@ -8,7 +8,7 @@ import { CardDatabaseSetup } from "../features/platform/CardDatabaseSetup";
 import { PlatformApp } from "../features/platform/PlatformApp";
 import { isCardDatabaseInstalled, refreshStockCardCatalog } from "../infrastructure/cardDatabase";
 import { currentUser, logoutAccount, refreshCurrentProfile } from "../infrastructure/localPlatform";
-import { remoteApiEnabled } from "../infrastructure/remoteApi";
+import { remoteApiEnabled, REMOTE_SESSION_EXPIRED } from "../infrastructure/remoteApi";
 
 interface ActiveGame {
   players: GameSetupPlayer[];
@@ -33,6 +33,18 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(() => currentUser());
   const [game, setGame] = useState<ActiveGame | null>(restoreGame);
   const [cardSetupOpen, setCardSetupOpen] = useState(() => !isCardDatabaseInstalled());
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    function expireSession() {
+      logoutAccount();
+      setSessionExpired(true);
+      setUser(null);
+      setGame(null);
+    }
+    window.addEventListener(REMOTE_SESSION_EXPIRED, expireSession);
+    return () => window.removeEventListener(REMOTE_SESSION_EXPIRED, expireSession);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = user?.theme ?? "dark";
@@ -56,7 +68,11 @@ export function App() {
   }, [user?.id, game?.gameId]);
 
   const content = !user
-    ? <AuthScreen onAuthenticated={setUser} />
+    ? <AuthScreen sessionExpired={sessionExpired} onAuthenticated={(profile) => {
+        setSessionExpired(false);
+        setUser(profile);
+        setGame(restoreGame());
+      }} />
     : game
       ? game.engine === "forge"
         ? <ForgeTable gameId={game.gameId} players={game.players} lobbyName={game.lobbyName} mode="commander" leagueEligible={game.leagueEligible} onBack={() => setGame(null)} />
@@ -65,5 +81,5 @@ export function App() {
           onUserUpdated={setUser}
           onStartGame={(players, startingLife, lobbyName, gameId, seed, engine, leagueEligible) => setGame({ players, startingLife, lobbyName, gameId, seed, engine, leagueEligible })} />;
 
-  return <>{content}{cardSetupOpen && <CardDatabaseSetup onComplete={() => setCardSetupOpen(false)} onDismiss={() => setCardSetupOpen(false)} />}</>;
+  return <>{content}{cardSetupOpen && !sessionExpired && <CardDatabaseSetup onComplete={() => setCardSetupOpen(false)} onDismiss={() => setCardSetupOpen(false)} />}</>;
 }

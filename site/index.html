@@ -1,26 +1,47 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" prefix="og: https://ogp.me/ns#">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Download NovaTable for Windows, a modern synchronized tabletop built for multiplayer Magic: The Gathering." />
   <meta name="theme-color" content="#070b0f" />
   <title>NovaTable — Play Magic: The Gathering online</title>
+  <link rel="canonical" href="https://getnovatable.com/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="NovaTable" />
+  <meta property="og:title" content="NovaTable — Play Magic. Play together." />
+  <meta property="og:description" content="Play Commander and Vintage Cube online with friends. Free Windows beta." />
+  <meta property="og:url" content="https://getnovatable.com/" />
+  <meta property="og:image" content="https://getnovatable.com/novatable-social.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="NovaTable logo and a four-player Magic game in front of a glowing astral portal." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="NovaTable — Play Magic. Play together." />
+  <meta name="twitter:description" content="Play Commander and Vintage Cube online with friends. Free Windows beta." />
+  <meta name="twitter:image" content="https://getnovatable.com/novatable-social.jpg" />
+  <meta name="twitter:image:alt" content="NovaTable logo and a four-player Magic game in front of a glowing astral portal." />
   <link rel="icon" href="/novatable-logo.svg" />
-  <link rel="stylesheet" href="/styles.css?v=magic-landing" />
-  <script defer src="/site.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=astral-landing" />
+  <script defer src="/site.js?v=astral-landing"></script>
 </head>
 <body>
-  <div class="cursor-light" aria-hidden="true"></div><div class="scroll-meter" aria-hidden="true"></div>
+  <div class="scroll-meter" aria-hidden="true"></div>
   <header class="site-nav"><a class="brand magnetic" href="#top"><img src="/novatable-logo.svg" alt="" /><strong>NovaTable</strong><span>Beta</span></a><nav aria-label="Main"><a href="#formats">Formats</a><a href="#table">How it plays</a><a href="#updates">Updates</a></nav><a class="nav-download magnetic" href="/downloads/NovaTable-latest_x64-setup.exe">Download</a></header>
   <main>
     <section class="hero" id="top">
-      <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="hero-atmosphere" aria-hidden="true"></div>
       <div class="hero-copy reveal"><span class="eyebrow"><i></i>Windows beta · Multiplayer tabletop</span><h1>Play Magic.<br /><em>Play together.</em></h1><p>Play Magic: The Gathering online with friends. Bring your own deck or draft one together, then play on a shared digital tabletop.</p><div class="actions"><a class="download magnetic" href="/downloads/NovaTable-latest_x64-setup.exe">Download for Windows <small>Latest beta</small></a><a class="secondary" href="#formats">Explore formats</a></div><small class="requirements">Windows 10/11 · 64-bit · Signed automatic updates</small></div>
-      <div class="hero-scene" data-tilt>
-        <div class="scene-orbits" aria-hidden="true"><i class="scene-ring ring-one"></i><i class="scene-ring ring-two"></i><div class="scene-grid"></div></div>
-        <figure class="screen-frame"><div class="screen-bar"><span><i></i>IN-GAME SCREENSHOT</span><b>NOVATABLE</b></div><a href="/gameplay-preview.webp" aria-label="View the full-size NovaTable screenshot"><img src="/gameplay-preview.webp" width="1680" height="1000" alt="The NovaTable client during a Forge game, with battlefields, a turn timeline, a shared stack and your hand" fetchpriority="high" /></a><figcaption>Captured in NovaTable · Select the image for full size</figcaption></figure>
-        <div class="float-card float-card-one" aria-hidden="true"><img src="/magic-card-back.png" alt="" /></div><div class="float-card float-card-two" aria-hidden="true"><img src="/magic-card-back.png" alt="" /></div>
+      <div class="hero-showcase">
+        <div class="hero-scene">
+          <div class="scene-orbits" aria-hidden="true"><i class="scene-ring ring-one"></i><i class="scene-ring ring-two"></i><div class="scene-grid"></div></div>
+          <figure class="screen-frame" data-view="table"><div class="screen-bar"><span><i></i> IN-GAME SCREENSHOT</span><b>FORGE · COMMANDER</b></div><a href="/gameplay-preview.webp" aria-label="View the full-size NovaTable screenshot"><img src="/gameplay-preview.webp" width="1680" height="1000" alt="The NovaTable client during a Forge game, with battlefields, a turn timeline, a shared stack and your hand" fetchpriority="high" /></a><figcaption id="table-caption" aria-live="polite">A four-player Commander table. Select the image to see it full size.</figcaption></figure>
+          <div class="float-card float-card-one" aria-hidden="true"><img src="/magic-card-back.png" alt="" /></div><div class="float-card float-card-two" aria-hidden="true"><img src="/magic-card-back.png" alt="" /></div>
+        </div>
+        <div class="table-lens" role="group" aria-label="Explore the game screenshot" hidden>
+          <span>Table tour</span><button type="button" data-lens="table" aria-pressed="true">Battlefield</button><button type="button" data-lens="stack" aria-pressed="false">Stack</button><button type="button" data-lens="hand" aria-pressed="false">Hand</button>
+        </div>
       </div>
       <div class="hero-foot"><span>FRIENDS & LOBBIES</span><span>DECK BUILDING</span><span>FORGE RULES ENGINE</span><a href="#formats">Explore the formats</a></div>
     </section>

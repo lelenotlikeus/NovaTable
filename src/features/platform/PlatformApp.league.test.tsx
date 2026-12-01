@@ -28,6 +28,27 @@ it("renders the ordered server standings and own badge, points and next tier", a
   expect(rows[1]).toHaveClass("league-row--you");
 });
 
+it("opens Vintage Cube standings from the draft page and keeps Commander separate", async () => {
+  const user: UserProfile = { id: "ruth", username: "ruth", displayName: "Ruth", avatar: "R", presence: "online" };
+  const first = { player: { ...user, id: "vivian", username: "vivian", displayName: "Vivian" }, titles: 2, wins: 5, losses: 1, position: 1 };
+  const own = { player: user, titles: 0, wins: 2, losses: 3, position: 23 };
+  vi.mocked(remoteApi).mockImplementation(async (path) => (path === "/leaderboard?format=cube" ? { leaders: [first], self: own } : []) as never);
+  render(<PlatformApp user={user} onLogout={() => {}} onUserUpdated={() => {}} onStartGame={() => {}} />);
+  fireEvent.click(within(screen.getByRole("navigation", { name: "NovaTable navigation" })).getByRole("button", { name: "Vintage Cube" }));
+  fireEvent.click(screen.getByRole("button", { name: "View Cube standings" }));
+  const formats = within(screen.getByRole("group", { name: "Standings format" }));
+  expect(formats.getByRole("button", { name: "Vintage Cube standings" })).toHaveAttribute("aria-pressed", "true");
+  const board = await screen.findByRole("list", { name: "Vintage Cube leaderboard" });
+  expect(within(board).getByRole("listitem")).toHaveTextContent("Vivian");
+  expect(within(board).getByText("2 titles")).toBeInTheDocument();
+  const record = within(screen.getByRole("region", { name: "Your Vintage Cube record" }));
+  expect(record.getByText("#23")).toBeInTheDocument();
+  expect(record.getByText("2 W · 3 L")).toBeInTheDocument();
+  fireEvent.click(formats.getByRole("button", { name: "Commander" }));
+  expect(screen.getByRole("heading", { name: "Commander standings" })).toBeVisible();
+  expect(screen.queryByRole("list", { name: "Vintage Cube leaderboard" })).not.toBeInTheDocument();
+});
+
 it("offers Forge for Commander when the server supports it, and keeps manual play available", async () => {
   const user: UserProfile = { id: "host-1", username: "sam", displayName: "Sam", avatar: "S", presence: "online" };
   vi.mocked(remoteApi).mockImplementation(async (path) => (path === "/health" ? { status: "ok", forge: true } : []) as never);

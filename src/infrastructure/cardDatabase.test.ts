@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { cardRecordFromScryfall, cardRecordsFromCatalog, getCardByName, searchCardDatabase, setPreferredCardPrinting, type CardPrinting } from "./cardDatabase";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cardRecordFromScryfall, cardRecordsFromCatalog, getCardByName, getCardPrintings, searchCardDatabase, setPreferredCardPrinting, type CardPrinting } from "./cardDatabase";
 
 const printing: CardPrinting = {
   name: "Sol Ring", nameLower: "sol ring", manaCost: "{1}", colorIdentity: [], typeLine: "Artifact",
@@ -26,8 +26,18 @@ describe("card artwork preferences", () => {
         { name: "Dinosaur", type_line: "Token Creature — Dinosaur", image_uris: { normal: "dinosaur.jpg" } },
         { name: "Treasure", type_line: "Token Artifact — Treasure", image_uris: { normal: "treasure.jpg" } }
       ]
-    }, "Treasure");
-    expect(treasure).toMatchObject({ name: "Treasure", nameLower: "treasure", imageUrl: "treasure.jpg", typeLine: "Token Artifact — Treasure", otherFaceName: "Dinosaur", otherFaceImageUrl: "dinosaur.jpg" });
+    }, "Treasure Token");
+    expect(treasure).toMatchObject({ name: "Treasure", nameLower: "treasure token", imageUrl: "treasure.jpg", typeLine: "Token Artifact — Treasure", otherFaceName: "Dinosaur", otherFaceImageUrl: "dinosaur.jpg" });
+  });
+
+  it("finds real token printings for Forge names without matching a nontoken", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "treasure", name: "Treasure", layout: "token",
+      set: "tneo", set_name: "Kamigawa: Neon Dynasty Tokens", image_uris: { large: "https://cards.example/treasure.jpg" } }] })));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      expect(await getCardPrintings("Treasure Token")).toEqual([expect.objectContaining({ nameLower: "treasure token", printingId: "treasure" })]);
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining(encodeURIComponent('!"Treasure" -is:artseries t:token')), expect.anything());
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("does not allow Art Series face aliases to replace a playable card", () => {

@@ -1,6 +1,7 @@
 import type {
   Deck,
   DeckCardEntry,
+  FriendSnapshot,
   Lobby,
   LobbyFormat,
   LobbyPlayer,
@@ -382,20 +383,26 @@ export function leaveLobby(lobbyId: string, userId: string) {
   write(data);
 }
 
-export function friendSnapshot(userId: string) {
+export function friendSnapshot(userId: string): FriendSnapshot {
   const data = read(); const users = [...data.directory, ...data.accounts.map(publicUser)];
   const requests = data.friendships.filter((friendship) => friendship.toId === userId && friendship.status === "pending")
-    .map((friendship) => ({ friendship, user: users.find((user) => user.id === friendship.fromId)! }));
+    .flatMap((friendship) => {
+      const user = users.find((user) => user.id === friendship.fromId);
+      return user ? [{ friendship, user }] : [];
+    });
   const friends = data.friendships.filter((friendship) => friendship.status === "accepted" && (friendship.fromId === userId || friendship.toId === userId))
     .map((friendship) => users.find((user) => user.id === (friendship.fromId === userId ? friendship.toId : friendship.fromId))!).filter(Boolean);
-  return { friends, requests };
+  const sent = data.friendships.filter((friendship) => friendship.fromId === userId && friendship.status === "pending")
+    .flatMap((friendship) => users.filter((user) => user.id === friendship.toId));
+  return { friends, requests, sent };
 }
 
 export function searchUsers(query: string, currentUserId: string) {
   const search = query.trim().toLowerCase(); if (!search) return [];
   const data = read();
   return [...data.directory, ...data.accounts.map(publicUser)]
-    .filter((user) => user.id !== currentUserId && user.username.toLowerCase().includes(search)).slice(0, 8);
+    .filter((user) => user.id !== currentUserId && user.username.toLowerCase().includes(search))
+    .sort((a, b) => Number(b.username.toLowerCase() === search) - Number(a.username.toLowerCase() === search)).slice(0, 8);
 }
 
 export function sendFriendRequest(fromId: string, toId: string) {

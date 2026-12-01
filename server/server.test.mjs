@@ -62,6 +62,30 @@ try {
   const users = [];
   const usernames = ["lele", "ale_", "jackomo", "player3"];
   for (let index = 0; index < 4; index++) users.push(await request("/register", "", { email: `player${index}@example.com`, username: usernames[index], password: "playtest123", displayName: `Player ${index}` }));
+  const [sender, recipient, stranger] = users;
+  await assert.rejects(request("/friends"), /log in/);
+  await assert.rejects(request("/friends", sender.token, { toId: sender.user.id }), /Choose another/);
+  const outgoingRequest = await request("/friends", sender.token, { toId: recipient.user.id, fromId: stranger.user.id });
+  assert.deepEqual(outgoingRequest.sent.map((user) => user.id), [recipient.user.id]);
+  assert.equal(outgoingRequest.sent[0].email, undefined);
+  const inbox = await request("/friends", recipient.token);
+  assert.equal(inbox.requests[0].user.id, sender.user.id);
+  const friendship = inbox.requests[0].friendship;
+  assert.deepEqual(await request("/friends", recipient.token, { toId: sender.user.id }), inbox);
+  assert.deepEqual(await request("/friends", sender.token, { toId: recipient.user.id }), outgoingRequest);
+  await assert.rejects(request(`/friends/${friendship.id}`, sender.token, { accept: true }), /no longer available/);
+  await assert.rejects(request(`/friends/${friendship.id}`, stranger.token, { accept: true }), /no longer available/);
+  assert.deepEqual(await request("/friends", stranger.token), { friends: [], requests: [], sent: [] });
+  const confirmedFriends = await request(`/friends/${friendship.id}`, recipient.token, { accept: true });
+  assert.deepEqual(confirmedFriends.friends.map((user) => user.id), [sender.user.id]);
+  assert.deepEqual(confirmedFriends.requests, []);
+  assert.equal((await request("/friends", sender.token)).friends[0].id, recipient.user.id);
+  assert.deepEqual((await request("/friends", sender.token)).sent, []);
+  await request("/friends", stranger.token, { toId: recipient.user.id });
+  const toDecline = (await request("/friends", recipient.token)).requests[0].friendship;
+  await request(`/friends/${toDecline.id}`, recipient.token, { accept: false });
+  assert.deepEqual((await request("/friends", stranger.token)).sent, []);
+  assert.equal(JSON.parse(readFileSync(join(data, "novatable.json"), "utf8")).friendships[0].status, "accepted");
   await assert.rejects(request("/games/active"));
   assert.deepEqual(await request("/games/active", users[0].token), []);
   assert.equal(users[0].user.badge, "OWNER"); assert.equal(users[1].user.badge, "PIONEER"); assert.equal(users[2].user.badge, "PIONEER");
@@ -95,6 +119,8 @@ try {
   assert.deepEqual(winner.leagueRank, { tier: "Unranked", remainingGames: 3, nextTier: null, pointsToNext: null });
   await request("/register", "", { email: "fake@test.invalid", username: "fake", password: "playtest123", displayName: "Fake" });
   const leaderboard = await request("/leaderboard", users[0].token);
+  await assert.rejects(request("/leaderboard?format=cube"), /log in/);
+  assert.deepEqual(await request("/leaderboard?format=cube", users[0].token), { leaders: [], self: null });
   assert.equal(leaderboard.length, 0);
   assert.ok(!leaderboard.some((entry) => entry.username === "fake")); assert.ok(leaderboard.every((entry) => entry.email === undefined));
   const setup = await request("/account/2fa/setup", users[0].token, { password: "playtest123" }); const code = totp(setup.secret);
@@ -218,6 +244,12 @@ try {
     assert.equal(finishedCube.phase, "finished");
     assert.equal(finishedCube.championId, winning.user.id);
     assert.deepEqual(finishedCube.matches[0].votes, {});
+    const cubeRanking = await request("/leaderboard?format=cube", losing.token);
+    assert.deepEqual(cubeRanking.leaders.map(({ player, position, titles, wins, losses }) => [player.id, position, titles, wins, losses]),
+      [[winning.user.id, 1, 1, 1, 0], [losing.user.id, 2, 0, 0, 1]]);
+    assert.ok(cubeRanking.leaders.every(({ player }) => player.email === undefined));
+    assert.equal(cubeRanking.self.position, 2);
+    assert.equal((await request("/leaderboard?format=cube", users[2].token)).self, null);
     await assert.rejects(request(entryPath, winning.token, {}), /not available/);
     console.log("Forge API: draft → Forge duel → engine-certified champion; private decks and no manual result path.");
   } else {
@@ -236,6 +268,7 @@ try {
     await request(`/cubes/${cube.id}/actions`, users[1].token, { type: "result", matchId: cubeMatch.id, winnerId: users[0].user.id });
     const finishedCube = await request(`/cubes/${cube.id}`, users[0].token);
     assert.equal(finishedCube.phase, "finished"); assert.equal(finishedCube.championId, users[0].user.id);
+    assert.deepEqual(await request("/leaderboard?format=cube", users[0].token), { leaders: [], self: null });
     await assert.rejects(request(`/games/${cubeMatch.id}/actions`, users[0].token, { action: { type: "DRAW_CARD", playerId: users[0].user.id, count: 1 } }), /ended/);
   }
   if (forgeChecks) {

@@ -1,3 +1,5 @@
+import { cubeGameId } from "../shared/cube.mjs";
+
 export const RESULT_RULES = { minimumMinutes: 10, minimumActions: 5, confirmations: 3, participationXp: 100, winnerXp: 250, participationPoints: 10, winnerPoints: 20 };
 export const LEAGUE_TIERS = [["Bronze", 0], ["Silver", 100], ["Gold", 250], ["Platinum", 500], ["Diamond", 1000]];
 export const LEAGUE_PLACEMENTS = 3;
@@ -19,6 +21,34 @@ export function leagueLeaderboard(accounts) {
   return accounts.map(({ user }) => user).filter((user) => leagueRank(user).tier !== "Unranked")
     .sort((a, b) => (b.leaguePoints || 0) - (a.leaguePoints || 0) || (b.verifiedWins || 0) - (a.verifiedWins || 0) || a.username.localeCompare(b.username))
     .slice(0, 20);
+}
+
+export function cubeLeaderboard(accounts, cubes, games) {
+  const players = new Map(accounts.map(({ user }) => user).filter(realUser).map((user) => [user.id, user]));
+  const scores = new Map();
+  for (const draft of Object.values(cubes ?? {})) {
+    if (draft.engine !== "forge" || draft.phase !== "finished" || !draft.championId ||
+        !draft.players.every((seat) => !seat.bot && players.has(seat.id))) continue;
+    const seats = new Set(draft.players.map(({ id }) => id));
+    const duels = draft.matches.filter((match) => match.players[1]);
+    if (!duels.some((match) => match.winnerId === draft.championId) || !duels.every((match) => {
+      const game = games[cubeGameId(match)];
+      return match.players.every((id) => seats.has(id)) && match.players[0] !== match.players[1] &&
+        match.players.includes(match.winnerId) && !game?.interruptedAt &&
+        game?.forgeMatch?.cubeId === draft.id && game.forgeMatch.matchId === match.id &&
+        game.forgeResult?.winner === match.winnerId;
+    })) continue;
+    for (const id of seats) {
+      if (!scores.has(id)) scores.set(id, { user: players.get(id), titles: 0, wins: 0, losses: 0 });
+      if (id === draft.championId) scores.get(id).titles++;
+    }
+    for (const { players: duelists, winnerId } of duels) {
+      for (const id of duelists) scores.get(id)[id === winnerId ? "wins" : "losses"]++;
+    }
+  }
+  // Completed drafts are retained after expiry, so standings do not depend on active lobbies.
+  return [...scores.values()].sort((a, b) => b.titles - a.titles || b.wins - a.wins ||
+    a.losses - b.losses || a.user.username.localeCompare(b.user.username));
 }
 
 export function resultEligibility(game, lobby, accounts, now = Date.now()) {

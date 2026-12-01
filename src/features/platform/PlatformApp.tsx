@@ -11,20 +11,22 @@ import { leagueRankDetail, RankBadge } from "./RankBadge";
 import { CubeView } from "../cube/CubeView";
 import { TABLE_CLOSED_MESSAGE, TableClosedError } from "../../../shared/table-idle.mjs";
 import type { GameSetupPlayer } from "../../domain/commander/types";
-import { levelForXp, xpForLevel, type Deck, type DeckCardEntry, type Lobby, type LobbyFormat, type UserProfile } from "../../domain/platform/types";
+import { levelForXp, xpForLevel, type CubeStanding, type Deck, type DeckCardEntry, type FriendSnapshot, type Lobby, type LobbyFormat, type UserProfile } from "../../domain/platform/types";
 import { getCardByName, searchCardDatabase, type CardRecord } from "../../infrastructure/cardDatabase";
 import {
-  answerFriendRequest, decksFor, deleteDeck, friendSnapshot, invitationsFor,
-  inviteFriendToLobby, parseDeckList, saveDeck, searchUsers, sendFriendRequest,
+  decksFor, deleteDeck, friendSnapshot, invitationsFor,
+  inviteFriendToLobby, parseDeckList, saveDeck,
   updateDeck, updateProfile, beginTwoFactorSetup, changeAccountEmail,
   changeAccountPassword, disableTwoFactor, enableTwoFactor
 } from "../../infrastructure/localPlatform";
+import { findFriend, readFriends, requestFriend, respondToFriend } from "../../infrastructure/friends";
 import {
   onlineCreateLobby, onlineFindLobby, onlineJoinLobby, onlineLeaveLobby,
-  onlineActiveGames, onlineLobby, onlineLobbyAction, onlinePublicLobbies, leagueLeaderboard, publicProfile, remoteApiEnabled, forgeAvailable
+  onlineActiveGames, onlineLobby, onlineLobbyAction, onlinePublicLobbies, cubeStandings, leagueLeaderboard, publicProfile, remoteApiEnabled, forgeAvailable
 } from "../../infrastructure/remoteLobby";
 
 type View = "home" | "friends" | "lobbies" | "decks" | "profile" | "create" | "cube" | "league";
+type LeagueFormat = "commander" | "cube";
 const sectionNames: Record<View, string> = { home: "Play", friends: "Friends", lobbies: "Lobbies", decks: "Decks",
   profile: "Profile & Settings", create: "Create lobby", cube: "Vintage Cube", league: "League" };
 
@@ -52,6 +54,7 @@ export function PlatformApp({
   onStartGame: (players: GameSetupPlayer[], startingLife: number, lobbyName: string, gameId: string, seed: number, engine?: Lobby["engine"], leagueEligible?: boolean) => void;
 }) {
   const [view, setView] = useState<View>("home");
+  const [leagueFormat, setLeagueFormat] = useState<LeagueFormat>("commander");
   const [activeLobby, setActiveLobby] = useState<Lobby | null>(null);
   const [revision, setRevision] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
@@ -153,9 +156,15 @@ export function PlatformApp({
           <div className="platform-window-actions"><span className="astral-mode">{remoteApiEnabled ? "Online play" : "Local play"}</span><FullscreenButton /></div>
         </header>
         {view === "home" && <HomeView key={user.id} user={user} decks={decks} revision={revision} onCreate={() => setView("create")} onJoin={setActiveLobby} onResume={enterForge} onBrowse={() => setView("lobbies")} onLeague={() => setView("league")} onCube={() => setView("cube")} onFriends={() => setView("friends")} onDecks={() => setView("decks")} onNotify={notify} />}
-        {view === "cube" && <CubeView user={user} />}
-        {view === "league" && <LeagueView user={user} />}
-        {view === "friends" && <FriendsView user={user} revision={revision} refresh={refresh} onNotify={notify} />}
+        {view === "cube" && <CubeView user={user} onStandings={() => { setLeagueFormat("cube"); setView("league"); }} />}
+        {view === "league" && <div className="page-content league-page">
+          <div className="league-formats" role="group" aria-label="Standings format">
+            <button type="button" className="secondary-button" aria-pressed={leagueFormat === "commander"} onClick={() => setLeagueFormat("commander")}>Commander</button>
+            <button type="button" className="secondary-button" aria-pressed={leagueFormat === "cube"} onClick={() => setLeagueFormat("cube")}>Vintage Cube standings</button>
+          </div>
+          {leagueFormat === "cube" ? <CubeLeague userId={user.id} /> : <LeagueView user={user} />}
+        </div>}
+        {view === "friends" && <FriendsView key={user.id} user={user} />}
         {view === "lobbies" && <LobbiesView user={user} onCreate={() => setView("create")} onJoin={setActiveLobby} onNotify={notify} />}
         {view === "decks" && <DecksView user={user} decks={decks} onSaved={() => { refresh(); notify("Commander deck imported"); }} />}
         {view === "profile" && <ProfileView user={user} onLogout={onLogout} onUpdated={onUserUpdated} />}
@@ -185,7 +194,12 @@ function HomeView({ user, decks, revision, onCreate, onJoin, onResume, onBrowse,
   const [recovering, setRecovering] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState("");
   const [leaders, setLeaders] = useState<UserProfile[]>([]);
-  const social = useMemo(() => friendSnapshot(user.id), [user.id, revision]);
+  const [friends, setFriends] = useState<UserProfile[]>([]);
+  useEffect(() => {
+    let active = true;
+    void readFriends(user.id).then((value) => { if (active) setFriends(value.friends); }).catch(() => {});
+    return () => { active = false; };
+  }, [user.id, revision]);
   const invites = useMemo(() => invitationsFor(user.id), [user.id, revision]);
   useEffect(() => {
     let active = true;
@@ -220,7 +234,6 @@ function HomeView({ user, decks, revision, onCreate, onJoin, onResume, onBrowse,
     catch (error) { setRecoveryError(error instanceof Error ? error.message : String(error)); }
     finally { setRecovering(null); }
   }
-  const onlineFriends = social.friends.filter((friend) => friend.presence !== "offline");
   return <div className="page-content home-page">
     {(activeGames.length > 0 || recoveryError) && <section className="card-panel section-card home-resume" aria-label="Your Forge tables">
       <SectionTitle title="Your Forge tables" action="Commander" />
@@ -251,12 +264,12 @@ function HomeView({ user, decks, revision, onCreate, onJoin, onResume, onBrowse,
     <section className="quick-join card-panel"><div><span className="panel-icon"><LockKeyhole size={16} aria-hidden="true" /></span><div><strong>Have a private lobby code?</strong><p>Jump directly into your friend's room.</p></div></div><form onSubmit={joinByCode}><input aria-label="Private lobby code" value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} placeholder="Lobby code" maxLength={6} required /><input aria-label="Lobby password (optional)" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Password (optional)" /><button>Join <ChevronRight size={14} aria-hidden="true" /></button></form></section>
     <div className="home-grid">
       <section className="card-panel section-card home-tables"><SectionTitle title="Public lobbies" action="Browse all" onAction={onBrowse} /><div className="compact-lobbies">{lobbies.length ? lobbies.map((lobby) => <LobbyRow key={lobby.id} lobby={lobby} onJoin={() => void onlineJoinLobby(lobby.id, user).then(onJoin).catch((error) => onNotify(error instanceof Error ? error.message : String(error)))} />) : <EmptyMini text="No public lobbies to show." />}</div></section>
-      <section className="card-panel section-card home-friends"><SectionTitle title="Friends online" action="View all" onAction={onFriends} /><div className="people-list">
-        {onlineFriends.length ? onlineFriends.map((friend) => <PersonRow key={friend.id} user={friend} />) : <EmptyMini text="Online friends will appear here." />}
+      <section className="card-panel section-card home-friends"><SectionTitle title="Your friends" action="View all" onAction={onFriends} /><div className="people-list">
+        {friends.length ? friends.slice(0, 5).map((friend) => <PersonRow key={friend.id} user={friend} showPresence={false} />) : <EmptyMini text="Add a friend by their NovaTable username." />}
       </div></section>
       <section className="card-panel section-card home-decks"><SectionTitle title="Recent decks" action="Deck library" onAction={onDecks} />{decks.length ? decks.slice(-3).reverse().map((deck) => <div className="deck-mini" key={deck.id}><CommanderArtwork name={deck.commander} compact /><div><strong>{deck.name}</strong><small>{deck.commander}</small></div></div>) : <EmptyMini text="Import a deck to see it here." />}</section>
       <section className="card-panel section-card home-invites"><SectionTitle title="Invites" action={`${invites.length} pending`} />{invites.length ? invites.map(({ invite, lobby, from }) => <button className="invite-row" key={invite.id} onClick={() => void onlineJoinLobby(lobby.id, user).then(onJoin).catch((error) => onNotify(error instanceof Error ? error.message : String(error)))}><Avatar user={from} /><div><strong>{from.displayName} invited you</strong><span>{lobby.name} · {lobby.format}</span></div><ChevronRight size={15} /></button>) : <EmptyMini text="Lobby invites will appear here." />}</section>
-      <section className="card-panel section-card league-panel"><SectionTitle title="Commander league" action="Forge results" /><p className="league-explanation">Earn league points in eligible Forge Commander matches.</p><LeagueRows leaders={leaders} localId={user.id} /><button className="secondary-button league-open" onClick={onLeague}>Open standings <ChevronRight size={16} aria-hidden="true" /></button></section>
+      <section className="card-panel section-card league-panel"><SectionTitle title="Commander league" action="Forge results" /><p className="league-explanation">See separate standings for Commander and Vintage Cube.</p><LeagueRows leaders={leaders} localId={user.id} /><button className="secondary-button league-open" onClick={onLeague}>Open standings <ChevronRight size={16} aria-hidden="true" /></button></section>
     </div>
   </div>;
 }
@@ -284,7 +297,7 @@ function LeagueView({ user }: { user: UserProfile }) {
   }, [attempt]);
   const current = leaders?.find((leader) => leader.id === user.id) ?? user;
   const rank = current.leagueRank;
-  return <div className="page-content league-page">
+  return <>
     <PageHeading kicker="League" title="Commander standings" subtitle="Progress from eligible four-player Forge games. Tabletop confirmations and previews do not earn league points." />
     <section className="card-panel league-summary" aria-label="Your league rank">
       <div><span className="kicker">Your rank</span><RankBadge rank={rank} /></div>
@@ -296,18 +309,120 @@ function LeagueView({ user }: { user: UserProfile }) {
       {!remoteApiEnabled ? <EmptyMini text="Standings are available when connected to NovaTable online services." /> : error ? <div className="league-load-error" role="alert"><p>{error}</p><button className="secondary-button" onClick={() => { setError(""); retry((value) => value + 1); }}>Retry</button></div> : leaders ? <LeagueRows leaders={leaders} localId={user.id} /> : <p role="status">Loading standings…</p>}
       <details className="league-rules"><summary>Points and eligibility</summary><p>+10 points per eligible game and +20 for a win. Forge must record the result from a pod of four real players, with at least ten minutes of play and five lands played or spells cast per player. Three verified games qualify you for Bronze. Points measure progress, not matchmaking skill or Honor.</p></details>
     </section>
-  </div>;
+  </>;
 }
 
-function FriendsView({ user, revision, refresh, onNotify }: { user: UserProfile; revision: number; refresh: () => void; onNotify: (message: string) => void }) {
+function CubeLeague({ userId }: { userId: string }) {
+  const [standings, setStandings] = useState<Awaited<ReturnType<typeof cubeStandings>> | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void cubeStandings().then((rows) => { if (live) setStandings(rows); }).catch((cause) => {
+      if (live) setError(cause instanceof Error ? cause.message : "Standings are unavailable.");
+    });
+    return () => { live = false; };
+  }, [attempt, userId]);
+  const current = standings?.self;
+  const titles = (row: CubeStanding) => `${row.titles} ${row.titles === 1 ? "title" : "titles"}`;
+  const record = (row: CubeStanding) => `${row.wins} W · ${row.losses} L`;
+  return <>
+    <PageHeading kicker="League" title="Vintage Cube standings" subtitle="Tournament results from completed Forge drafts. Separate from Commander league points." />
+    {standings && remoteApiEnabled && <section className="card-panel league-summary" aria-label="Your Vintage Cube record">
+      <div><span className="kicker">Your place</span><strong>{current ? `#${current.position}` : "Unranked"}</strong></div>
+      <div><strong>{current ? titles(current) : "0 titles"}</strong><small>{current ? record(current) : "No verified results yet"}</small></div>
+    </section>}
+    <section className="card-panel league-standings">
+      <SectionTitle title="Leaderboard" action="Top 20 · titles, then wins" />
+      {!remoteApiEnabled ? <EmptyMini text="Standings are available when connected to NovaTable online services." />
+        : error ? <div className="league-load-error" role="alert"><p>{error}</p><button className="secondary-button" onClick={() => { setError(""); retry((value) => value + 1); }}>Retry</button></div>
+        : !standings ? <p role="status">Loading standings…</p>
+        : !standings.leaders.length ? <EmptyMini text="No eligible Forge drafts have finished yet." />
+        : <ol className="league-rows" aria-label="Vintage Cube leaderboard">{standings.leaders.map((row) =>
+          <li key={row.player.id} className={`league-row cube-standing ${row.player.id === userId ? "league-row--you" : ""}`}>
+            <span className="league-position">#{row.position}</span>
+            <PersonRow user={row.player} />
+            <div className="league-score"><strong>{titles(row)}</strong><small>{record(row)}</small></div>
+          </li>)}</ol>}
+      <details className="league-rules"><summary>Eligibility and ranking</summary><p>Only completed Forge drafts with real accounts at every seat count. Byes, draws and tabletop results do not count as duel wins or losses. Ties are sorted by fewer losses, then username.</p></details>
+    </section>
+  </>;
+}
+
+function FriendsView({ user }: { user: UserProfile }) {
   const [query, setQuery] = useState("");
-  const social = useMemo(() => friendSnapshot(user.id), [user.id, revision]);
-  const results = useMemo(() => searchUsers(query, user.id), [query, user.id, revision]);
-  return <div className="page-content"><PageHeading kicker="Social" title="Friends" subtitle="Find players once, then invite them to every game." />
-    <div className="social-layout"><section className="card-panel social-search"><label><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by username" /></label>{results.map((result) => <div className="friend-result" key={result.id}><PersonRow user={result} /><button onClick={() => { sendFriendRequest(user.id, result.id); onNotify(`Friend request sent to @${result.username}`); setQuery(""); refresh(); }}><UserPlus size={14} />Add</button></div>)}</section>
-      <section className="card-panel"><SectionTitle title="Requests" action={`${social.requests.length}`} />{social.requests.map(({ friendship, user: sender }) => <div className="request-row" key={friendship.id}><PersonRow user={sender} /><div><button onClick={() => { answerFriendRequest(friendship.id, true); refresh(); }}>Accept</button><button onClick={() => { answerFriendRequest(friendship.id, false); refresh(); }}><X size={13} /></button></div></div>)}{!social.requests.length && <EmptyMini text="No pending requests." />}</section>
-      <section className="card-panel friends-list"><SectionTitle title="Your friends" action={`${social.friends.length}`} />{social.friends.map((friend) => <PersonRow key={friend.id} user={friend} />)}{!social.friends.length && <EmptyMini text="Your accepted friends will appear here." />}</section>
-    </div></div>;
+  const [social, setSocial] = useState<FriendSnapshot | null>(null);
+  const [candidate, setCandidate] = useState<UserProfile | null>(null);
+  const [pending, setPending] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    void readFriends(user.id).then((value) => { if (active) setSocial(value); })
+      .catch(() => { if (active) setError("Could not load your friends. Try Refresh."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user.id]);
+
+  const username = query.trim().replace(/^@/, "").toLowerCase();
+  const alreadyFriends = social?.friends.some((friend) => friend.id === candidate?.id);
+  const alreadySent = social?.sent.some((friend) => friend.id === candidate?.id);
+  const received = social?.requests.some(({ user: sender }) => sender.id === candidate?.id);
+  async function run(action: string, operation: () => Promise<void>) {
+    if (pending) return;
+    setPending(action); setError(""); setNotice("");
+    try { await operation(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The request could not be completed."); }
+    finally { setPending(""); }
+  }
+  function search(event: FormEvent) {
+    event.preventDefault();
+    if (!username) return;
+    void run("search", async () => {
+      setCandidate(null);
+      if (username === user.username.toLowerCase()) throw new Error("Enter another player's username.");
+      const match = await findFriend(username, user.id);
+      if (!match) throw new Error(`No player found with the username @${username}.`);
+      setCandidate(match);
+    });
+  }
+  function send() {
+    if (!candidate || !social || alreadyFriends || alreadySent || received) return;
+    void run("send", async () => {
+      const next = await requestFriend(user.id, candidate.id);
+      setSocial(next);
+      if (next.sent.some((player) => player.id === candidate.id)) setNotice(`Request sent to @${candidate.username}.`);
+    });
+  }
+  return <div className="page-content friends-page"><PageHeading kicker="Social" title="Friends" subtitle="Find your playgroup and manage who’s on your friends list." />
+    <section className="card-panel friend-find" aria-labelledby="add-a-friend">
+      <header><span className="friend-find-icon"><UserPlus size={21} aria-hidden="true" /></span><div><h2 id="add-a-friend">Add a friend</h2><p>Enter their exact NovaTable username, then send a request from their profile.</p></div><span className="friend-own-handle">Your username <strong>@{user.username}</strong></span></header>
+      <form className="friend-search-form" onSubmit={search}>
+        <label htmlFor="friend-username">NovaTable username</label>
+        <div><input id="friend-username" value={query} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={128}
+          placeholder="@username" disabled={pending === "search" || pending === "send"} onChange={(event) => { setQuery(event.target.value); setCandidate(null); setNotice(""); setError(""); }} />
+          <button type="submit" className="secondary-button" disabled={!username || Boolean(pending)}><Search size={16} aria-hidden="true" />{pending === "search" ? "Searching…" : "Find player"}</button></div>
+      </form>
+      {candidate && <div className="friend-result"><PersonRow user={candidate} showPresence={false} />{alreadyFriends || alreadySent || received
+        ? <span className="friend-state" role={notice ? "status" : undefined}>{alreadyFriends ? "Already friends" : alreadySent ? notice || "Request sent" : "See incoming requests"}</span>
+        : <button type="button" className="primary-button" disabled={!social || Boolean(pending)} onClick={send}><UserPlus size={16} aria-hidden="true" />{pending === "send" ? "Sending…" : "Send friend request"}</button>}</div>}
+      {error && <p className="inline-error" role="alert">{error}</p>}
+    </section>
+    <div className="friends-list-toolbar"><button type="button" className="secondary-button" disabled={loading || Boolean(pending)} onClick={() => void run("refresh", async () => setSocial(await readFriends(user.id)))}>{pending === "refresh" ? "Refreshing…" : "Refresh lists"}</button></div>
+    {loading && <p role="status">Loading friends…</p>}
+    {social && <div className="social-layout">
+      <section className="card-panel friends-list" aria-labelledby="friends-list-title"><header><h2 id="friends-list-title">Your friends</h2><span>{social.friends.length}</span></header>
+        {social.friends.length ? social.friends.map((friend) => <PersonRow key={friend.id} user={friend} showPresence={false} />) : <EmptyMini text="Accepted requests will appear here." />}</section>
+      <section className="card-panel friends-list" aria-labelledby="friends-incoming-title"><header><h2 id="friends-incoming-title">Incoming requests</h2><span>{social.requests.length}</span></header>
+        {social.requests.length ? social.requests.map(({ friendship, user: sender }) => <div className="request-row" key={friendship.id}><PersonRow user={sender} showPresence={false} /><div>
+          <button type="button" className="secondary-button" disabled={Boolean(pending)} aria-label={`Accept request from @${sender.username}`} onClick={() => void run("accept", async () => setSocial(await respondToFriend(user.id, friendship.id, true)))}>Accept</button>
+          <button type="button" className="secondary-button" disabled={Boolean(pending)} aria-label={`Decline request from @${sender.username}`} onClick={() => void run("decline", async () => setSocial(await respondToFriend(user.id, friendship.id, false)))}>Decline</button>
+        </div></div>) : <EmptyMini text="No incoming requests." />}</section>
+      <section className="card-panel friends-list" aria-labelledby="friends-sent-title"><header><h2 id="friends-sent-title">Sent requests</h2><span>{social.sent.length}</span></header>
+        {social.sent.length ? social.sent.map((friend) => <div className="request-row" key={friend.id}><PersonRow user={friend} showPresence={false} /><span className="friend-state">Awaiting response</span></div>) : <EmptyMini text="Requests you send will appear here." />}</section>
+    </div>}
+  </div>;
 }
 
 function LobbiesView({ user, onCreate, onJoin, onNotify }: { user: UserProfile; onCreate: () => void; onJoin: (lobby: Lobby) => void; onNotify: (message: string) => void }) {
@@ -577,8 +692,8 @@ function ProfileLink({ user }: { user: UserProfile }) {
   function toggle() { const next = !open; setOpen(next); if (next && !profile) void publicProfile(user.username).then((value) => value && setProfile(value)).catch(() => {}); }
   return <span className="profile-trigger"><button type="button" aria-expanded={open} onClick={toggle} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>@{shown.username}</button>{open && <ProfilePeek user={shown} />}</span>;
 }
-function PersonRow({ user }: { user: UserProfile }) {
-  return <div className="person-row"><Avatar user={user} /><div><strong>{user.displayName} <OfficialBadge badge={user.badge} /></strong><ProfileLink user={user} /></div><i className={`presence presence--${user.presence}`} /></div>;
+function PersonRow({ user, showPresence = true }: { user: UserProfile; showPresence?: boolean }) {
+  return <div className="person-row"><Avatar user={user} /><div><strong>{user.displayName} <OfficialBadge badge={user.badge} /></strong><ProfileLink user={user} /></div>{showPresence && <i className={`presence presence--${user.presence}`} />}</div>;
 }
 function PageHeading({ kicker, title, subtitle }: { kicker: string; title: string; subtitle: string }) { return <div className="page-heading"><span className="kicker">{kicker}</span><h1>{title}</h1><p>{subtitle}</p></div>; }
 function SectionTitle({ title, action, onAction }: { title: string; action: string; onAction?: () => void }) {

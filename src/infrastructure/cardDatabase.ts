@@ -139,7 +139,8 @@ function isStockArtwork(card: ScryfallCard) {
 }
 
 export function cardRecordFromScryfall(card: ScryfallCard, requestedName = card.name): CardRecord {
-  const firstFace = card.card_faces?.find((face) => face.name?.toLocaleLowerCase() === requestedName.toLocaleLowerCase()) ?? card.card_faces?.[0];
+  const faceName = requestedName.replace(/ Token$/i, "").toLocaleLowerCase();
+  const firstFace = card.card_faces?.find((face) => face.name?.toLocaleLowerCase() === faceName) ?? card.card_faces?.[0];
   const otherFace = card.card_faces?.find((face) => face !== firstFace);
   return {
     name: firstFace?.name ?? card.name,
@@ -297,6 +298,7 @@ async function resolveCard(name: string, key: string) {
     if (value?.imageUrl && value.stockArtwork !== false) return withLargeArtwork(value);
   }
   if (import.meta.env.MODE === "test") return null;
+  if (/ Token$/i.test(name)) return findStockArtwork(name, name);
   if (!value) {
     const response = await fetchCardApi(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`);
     if (!response.ok) return null;
@@ -321,6 +323,9 @@ async function findStockArtwork(canonical: string, name: string) {
 }
 
 function printingSearchUrl(name: string, filters = "") {
+  const tokenName = name.replace(/ Token$/i, "");
+  if (tokenName !== name) filters += " t:token";
+  name = tokenName;
   return `https://api.scryfall.com/cards/search?order=released&unique=prints&q=${encodeURIComponent(`!"${name.replaceAll('"', '\\"')}"${filters}`)}`;
 }
 

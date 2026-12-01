@@ -1,5 +1,5 @@
 import type { CommanderGameAction } from "../domain/commander/types";
-import type { Deck, Lobby, LobbyFormat, UserProfile } from "../domain/platform/types";
+import type { CubeStanding, Deck, Lobby, LobbyFormat, UserProfile } from "../domain/platform/types";
 import * as local from "./localPlatform";
 import { remoteApi, remoteApiEnabled } from "./remoteApi";
 
@@ -72,6 +72,13 @@ export async function submitHonor(gameId: string, targetUserId: string) {
 
 export async function leagueLeaderboard() {
   return remoteApiEnabled ? remoteApi<UserProfile[]>("/leaderboard") : [];
+}
+
+export async function cubeStandings() {
+  if (!remoteApiEnabled) return { leaders: [], self: null };
+  const standings = await remoteApi<{ leaders: CubeStanding[]; self: CubeStanding | null }>("/leaderboard?format=cube");
+  if (!Array.isArray(standings?.leaders)) throw new Error("Vintage Cube standings are not available on this server yet.");
+  return standings;
 }
 
 export async function publicProfile(username: string) {

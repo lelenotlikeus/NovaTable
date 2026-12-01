@@ -5,6 +5,42 @@ import { remoteApi } from "../../infrastructure/remoteApi";
 import { TableClosedError } from "../../../shared/table-idle.mjs";
 import { ForgeTable } from "./ForgeTable";
 
+it("offers an exiled prepared spell and keeps opponent-controlled equipment beneath its host", async () => {
+  const players = ["me", "rival"].map((id) => ({ id, name: id, local: id === "me", commander: "", avatar: id, cards: [] }));
+  const card = (id: number, name: string) => ({ id, name, tapped: false });
+  const zones = { life: 20, handCount: 0, libraryCount: 30, graveyard: [], exile: [], command: [] };
+  vi.mocked(remoteApi).mockResolvedValue({ status: "playing", type: "priority", prompt: 1, seat: "me", activeSeat: "me",
+    phase: "MAIN1", turn: 1, hand: [], stack: [], choices: ["cast:2:1", "pass"], pending: false,
+    players: [{ ...zones, id: "me", battlefield: [{ ...card(1, "Goblin Glasswright"), prepared: true }], exile: [card(2, "Craft with Pride")] },
+      { ...zones, id: "rival", battlefield: [{ ...card(3, "Bonesplitter"), attachedTo: 1 }] }],
+  });
+  render(<ForgeTable gameId="prepared" players={players} mode="cube" lobbyName="Duel" onBack={() => {}} />);
+  const plays = await screen.findByRole("region", { name: "Playable outside your hand" });
+  expect(screen.getByRole("group", { name: "Mana pool" })).toHaveTextContent("Mana 0");
+  const attached = within(screen.getByRole("group", { name: "Goblin Glasswright and attachments" }));
+  expect(attached.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Inspect Bonesplitter", "Inspect Goblin Glasswright, prepared",
+  ]);
+  expect(within(screen.getByRole("region", { name: "rival battlefield" })).queryByRole("button", { name: "Inspect Bonesplitter" })).not.toBeInTheDocument();
+  fireEvent.click(within(plays).getByRole("button", { name: /Cast Craft with Pride/ }));
+  expect(remoteApi).toHaveBeenCalledWith("/games/prepared/forge", { method: "POST",
+    body: JSON.stringify({ type: "decision", prompt: 1, action: "cast:2:1" }) });
+});
+
+it("names an Emerge sacrifice before committing even when the regular cost is unavailable", async () => {
+  const players = [{ id: "me", name: "Tara", local: true, commander: "", avatar: "T", cards: [] }];
+  const emerge = "cast:1:2:5";
+  vi.mocked(remoteApi).mockResolvedValue({ status: "playing", type: "priority", prompt: 1, seat: "me", activeSeat: "me", phase: "MAIN1", turn: 1,
+    players: [], hand: [{ id: 1, name: "Crabomination", tapped: false }], stack: [], choices: ["pass", emerge],
+    labels: { [emerge]: "Cast via emerge · Sacrifice Mind Stone" }, pending: false });
+  render(<ForgeTable gameId="emerge" players={players} mode="cube" lobbyName="Duel" onBack={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Choose action for Crabomination" }));
+  expect(vi.mocked(remoteApi).mock.calls.some(([path, init]) => path === "/games/emerge/forge" && init?.method === "POST")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Cast via emerge · Sacrifice Mind Stone" }));
+  expect(remoteApi).toHaveBeenCalledWith("/games/emerge/forge", { method: "POST",
+    body: JSON.stringify({ type: "decision", prompt: 1, action: emerge }) });
+});
+
 it("changes a visible card's artwork without making a game move or exposing face-down cards", async () => {
   const players = [{ id: "me", name: "Tara", local: true, commander: "", avatar: "T", cards: [] }];
   const regular = { id: "stock", name: "Infernal Grasp", type_line: "Instant", set: "mid", set_name: "Innistrad: Midnight Hunt", image_uris: { large: "https://cards.example/stock.jpg" } };
@@ -28,7 +64,7 @@ it("changes a visible card's artwork without making a game move or exposing face
     await waitFor(() => expect(card.querySelector("img")).toHaveAttribute("src", variant.image_uris.large));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(card).toHaveFocus();
-    expect(vi.mocked(remoteApi).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    expect(vi.mocked(remoteApi).mock.calls.some(([path, init]) => path === "/games/artwork/forge" && init?.method === "POST")).toBe(false);
     expect(request).toHaveBeenCalledOnce();
   } finally {
     setPreferredCardPrinting(regular.name, null);

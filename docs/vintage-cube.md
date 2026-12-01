@@ -24,7 +24,11 @@ records the winner directly in the bracket. Re-entering after an engine or
 server restart resumes the saved duel when Forge can verify it. If verification
 fails, or the duel ends in a draw, the same bracket match starts a fresh game.
 The host can explicitly advance development-only
-matches. Cube results do not award Commander league points.
+matches. Open **League → Vintage Cube standings** for a separate leaderboard of
+completed, engine-verified drafts with real accounts in every seat. Players are
+ordered by titles, duel wins, fewer losses, then username. Byes, draws,
+abandoned drafts and manually confirmed tabletop results do not count.
+Cube results do not award Commander league points.
 An eight-player bracket can host four Forge tables in its first round; the API
 must allow four active workers to let all four matches run at once.
 

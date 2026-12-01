@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { confirmResult, leagueLeaderboard, leagueRank, realCommanderPod, realUser, settleForgeCommander } from "./progression.mjs";
+import { confirmResult, cubeLeaderboard, leagueLeaderboard, leagueRank, realCommanderPod, realUser, settleForgeCommander } from "./progression.mjs";
 import { createCube, cubeAction, cubeGameId, cubeView, settleForgeCubeMatch } from "../shared/cube.mjs";
 import { TABLE_IDLE_MS, TABLE_CLOSED_CODE, TABLE_CLOSED_MESSAGE } from "../shared/table-idle.mjs";
 import { createForgeSessions } from "./forge/sessions.mjs";
@@ -126,6 +126,28 @@ function publicUser(user) {
 }
 
 function accountFor(userId) { return data.accounts.find((account) => account.user.id === userId); }
+
+function friendSnapshot(userId) {
+  const friends = [], requests = [], sent = [];
+  for (const friendship of data.friendships ?? []) {
+    const incoming = friendship.toId === userId;
+    if (!incoming && friendship.fromId !== userId) continue;
+    const peer = accountFor(incoming ? friendship.fromId : friendship.toId)?.user;
+    if (!peer || !realUser(peer)) continue;
+    const profile = publicUser(peer);
+    if (friendship.status === "accepted") friends.push(profile);
+    else if (incoming) requests.push({ friendship, user: profile });
+    else sent.push(profile);
+  }
+  return { friends, requests, sent };
+}
+
+function saveFriendships(friendships) {
+  const previous = data.friendships;
+  data.friendships = friendships;
+  try { save(); } catch (error) { data.friendships = previous; throw error; }
+}
+
 function passwordMatches(account, password) {
   const actual = Buffer.from(passwordHash(String(password || ""), account.salt), "hex");
   const expected = Buffer.from(account.passwordHash, "hex");
@@ -529,7 +551,33 @@ createServer(async (request, response) => {
 
     if (request.method === "GET" && url.pathname === "/api/me") return send(response, 200, { user: decorateUser(user) });
 
+    if (request.method === "GET" && url.pathname === "/api/friends") return send(response, 200, friendSnapshot(user.id));
+    if (request.method === "POST" && url.pathname === "/api/friends") {
+      const { toId } = await body(request, 4096);
+      const target = typeof toId === "string" && accountFor(toId)?.user;
+      if (!target || target.id === user.id || !realUser(user) || !realUser(target)) throw new Error("Choose another NovaTable player.");
+      const rows = data.friendships ?? [];
+      const existing = rows.find((row) => (row.fromId === user.id && row.toId === toId) || (row.toId === user.id && row.fromId === toId));
+      if (!existing) saveFriendships([...rows, { id: randomUUID(), fromId: user.id, toId, status: "pending" }]);
+      return send(response, 200, friendSnapshot(user.id));
+    }
+    if (request.method === "POST" && parts[0] === "api" && parts[1] === "friends" && parts.length === 3) {
+      const { accept } = await body(request, 4096);
+      if (typeof accept !== "boolean") throw new Error("Choose whether to accept the friend request.");
+      const rows = data.friendships ?? [];
+      const friendship = rows.find((row) => row.id === parts[2] && row.toId === user.id && row.status === "pending");
+      if (!friendship) return send(response, 404, { error: "This friend request is no longer available." });
+      saveFriendships(accept ? rows.map((row) => row === friendship ? { ...row, status: "accepted" } : row) : rows.filter((row) => row !== friendship));
+      return send(response, 200, friendSnapshot(user.id));
+    }
+
     if (request.method === "GET" && url.pathname === "/api/leaderboard") {
+      if (url.searchParams.get("format") === "cube") {
+        const rows = cubeLeaderboard(data.accounts, data.cubes, data.games);
+        const entry = ({ user: player, ...stats }, index) => ({ player: publicUser(player), ...stats, position: index + 1 });
+        const own = rows.findIndex(({ user: player }) => player.id === user.id);
+        return send(response, 200, { leaders: rows.slice(0, 20).map(entry), self: own === -1 ? null : entry(rows[own], own) });
+      }
       const users = leagueLeaderboard(data.accounts).map((entry, index) => ({ ...publicUser(entry), leaguePosition: index + 1 }));
       return send(response, 200, users);
     }

@@ -11,6 +11,7 @@ import forge.ai.LobbyPlayerAi;
 import forge.ai.PlayerControllerAi;
 import forge.card.ColorSet;
 import forge.card.MagicColor;
+import forge.card.mana.ManaAtom;
 import forge.card.mana.ManaCostShard;
 import forge.deck.Deck;
 import forge.deck.DeckFormat;
@@ -51,6 +52,7 @@ import forge.game.event.GameEventAttackersDeclared;
 import forge.game.event.GameEventBlockersDeclared;
 import forge.game.event.GameEventLandPlayed;
 import forge.game.event.GameEventSpellAbilityCast;
+import forge.game.keyword.Emerge;
 import forge.game.keyword.Keyword;
 import forge.game.mana.Mana;
 import forge.game.player.DelayedReveal;
@@ -104,7 +106,8 @@ public final class NovaForge {
     private record Decision(int prompt, String action) {}
     private record ModePlan(List<AbilitySub> modes, CardCollection discards) {}
     private record VisibleCard(int id, String name, boolean tapped, Integer power, Integer toughness,
-                               Map<String, Integer> counters, List<String> chosenColors, List<String> protection) {}
+                               Map<String, Integer> counters, List<String> chosenColors, List<String> protection,
+                               Integer attachedTo, Boolean prepared) {}
     private record CommanderInfo(int id, String name, int tax) {}
     private record CommanderHit(int commanderId, String owner, String name, int damage) {}
     private record PublicSeat(String id, int forgeId, int life, int handCount, int libraryCount, Map<String, Integer> mana,
@@ -209,7 +212,9 @@ public final class NovaForge {
                 ? c.getKeywords(Keyword.PROTECTION).stream().map(keyword -> keyword.getTitle().replaceFirst("^Protection (?:from )+", ""))
                     .distinct().sorted().toList() : null;
             result.add(new VisibleCard(c.getId(), c.isFaceDown() ? "Face down" : c.getName(), c.isTapped(),
-                stats ? c.getNetPower() : null, stats ? c.getNetToughness() : null, counters, colors, protection));
+                stats ? c.getNetPower() : null, stats ? c.getNetToughness() : null, counters, colors, protection,
+                zone == ZoneType.Battlefield && c.getAttachedTo() instanceof Card host ? host.getId() : null,
+                zone == ZoneType.Battlefield && !c.isFaceDown() && c.isPrepared() ? true : null));
         }
         return result;
     }
@@ -230,7 +235,8 @@ public final class NovaForge {
         for (Player p : game.getPlayers()) {
             var mana = new LinkedHashMap<String, Integer>();
             for (byte color : MagicColor.WUBRGC) {
-                int amount = p.getManaPool().getAmountOfColor(color);
+                // Forge stores floating colorless mana as a ManaAtom, not the MagicColor sentinel.
+                int amount = p.getManaPool().getAmountOfColor(color == MagicColor.COLORLESS ? (byte) ManaAtom.COLORLESS : color);
                 if (amount > 0) mana.put(MagicColor.toShortString(color).toUpperCase(Locale.ROOT), amount);
             }
             hands.put(p.getName(), cards(p, ZoneType.Hand));
@@ -321,6 +327,7 @@ public final class NovaForge {
                 private CardCollection preparedDiscards;
                 private CardCollection preparedDelve;
                 private Card publicPlayChoice;
+                private Card emergePayment;
                 private AiController discardChooser;
 
                 @Override public AiController getAi() {
@@ -395,6 +402,7 @@ public final class NovaForge {
                     publicPlayChoice = null;
                     var plays = new LinkedHashMap<String, SpellAbility>();
                     var labels = new LinkedHashMap<String, String>();
+                    var emergePayments = new LinkedHashMap<String, Card>();
                     var sources = new CardCollection(player.getCardsIn(ZoneType.Hand, ZoneType.Command, ZoneType.Battlefield));
                     sources.addAll(game.getCardsIn(List.of(ZoneType.Graveyard, ZoneType.Exile)));
                     for (Card card : sources) {
@@ -407,6 +415,23 @@ public final class NovaForge {
                                 if (plays.containsKey(key)) key += ":" + option;
                                 plays.put(key, ability);
                                 labels.put(key, ability.toUnsuppressedString());
+                            } else if (!card.isFaceDown() && ability.isSpell() && ability.isEmerge()
+                                    && ability.getKeyword() instanceof Emerge emerge) {
+                                // Forge asks its controller for a sacrifice even when only checking affordability.
+                                try {
+                                    for (Card candidate : CardLists.filter(player.getCardsIn(ZoneType.Battlefield),
+                                            CardPredicates.restriction(emerge.getValidType(), player, card, ability),
+                                            CardPredicates.canBeSacrificedBy(ability, false))) {
+                                        emergePayment = candidate;
+                                        if (!canAnnounce(game, player, ability)) continue;
+                                        String key = "cast:" + card.getId() + ":" + option + ":" + candidate.getId();
+                                        plays.put(key, ability);
+                                        emergePayments.put(key, candidate);
+                                        labels.put(key, "Cast via emerge · Sacrifice " + choiceName(candidate));
+                                    }
+                                } finally {
+                                    emergePayment = null;
+                                }
                             } else if (!card.isFaceDown() && (ability.isSpell() || ability.isAbility())
                                     && (canAnnounce(game, player, ability) || !optionalCasts(game, player, ability).isEmpty())) {
                                 String key = (ability.isSpell() ? "cast:" : "activate:") + card.getId() + ":" + option;
@@ -424,8 +449,14 @@ public final class NovaForge {
                     SpellAbility ability = plays.get(action);
                     if (ability.isLandAbility()) return List.of(ability);
                     ability = ability.copy(ability.getHostCard(), false, true);
-                    SpellAbility paid = prepareCast(chooseOptionalCast(game, player, ability));
-                    return paid == null ? List.of() : List.of(paid);
+                    emergePayment = emergePayments.get(action);
+                    SpellAbility paid = null;
+                    try {
+                        paid = prepareCast(chooseOptionalCast(game, player, ability));
+                        return paid == null ? List.of() : List.of(paid);
+                    } finally {
+                        if (paid == null) emergePayment = null;
+                    }
                 }
 
                 private SpellAbility prepareCast(SpellAbility ability) {
@@ -464,6 +495,7 @@ public final class NovaForge {
                         return super.playChosenSpellAbility(sa);
                     } finally {
                         clearPreparedCast();
+                        emergePayment = null;
                     }
                 }
 
@@ -588,6 +620,10 @@ public final class NovaForge {
 
                 @Override public CardCollectionView choosePermanentsToSacrifice(SpellAbility sa, int min, int max,
                         CardCollectionView valid, String message) {
+                    if (sa.isSpell() && sa.isEmerge()) {
+                        return emergePayment != null && valid.contains(emergePayment)
+                            ? new CardCollection(emergePayment) : new CardCollection();
+                    }
                     return chooseCards(game, player, valid, min, max, "Choose permanents to sacrifice · " + sa.getHostCard().getName());
                 }
 
@@ -1238,7 +1274,7 @@ public final class NovaForge {
         if (part instanceof CostExile exile && exile.zoneRestriction == 1 && exile.getFrom().size() == 1) {
             ZoneType from = exile.getFrom().get(0);
             if (from == ZoneType.Hand && part.getType().matches("Card\\.[A-Za-z]+(\\+Other)?")
-                    || from == ZoneType.Graveyard && "Card.Other".equals(part.getType())) return from;
+                    || from == ZoneType.Graveyard && part.getType().matches("Card(?:\\.Other)?")) return from;
         }
         return null;
     }

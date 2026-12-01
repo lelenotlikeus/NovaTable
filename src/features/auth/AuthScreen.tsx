@@ -12,7 +12,7 @@ const copy = {
   reset: ["Account recovery", "Set a new password", "Enter the code from your email and choose a new password."]
 } as const;
 
-export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: UserProfile) => void }) {
+export function AuthScreen({ onAuthenticated, sessionExpired = false }: { onAuthenticated: (user: UserProfile) => void; sessionExpired?: boolean }) {
   const [mode, setMode] = useState<AuthMode>("login");
   const [identity, setIdentity] = useState("");
   const [email, setEmail] = useState("");
@@ -24,7 +24,7 @@ export function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: UserPr
   const [resetCode, setResetCode] = useState("");
   const [needsTwoFactor, setNeedsTwoFactor] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(sessionExpired ? "Your online session ended. Sign in again to continue." : null);
   const [loading, setLoading] = useState(false);
   const recovering = mode === "recover" || mode === "reset";
 

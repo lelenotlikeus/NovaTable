@@ -267,6 +267,15 @@ button.forge-pile { cursor: pointer; }
 .forge-field { flex-wrap: wrap; align-content: safe center; }
 .forge-field > small { color: var(--nt-muted); padding: 4px; font-style: italic; }
 .forge-field-divider { flex: 0 0 100%; border-top: 1px dashed color-mix(in srgb, var(--forge-seat-ink) 44%, var(--nt-line)); }
+.forge-mana-total { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.forge-seat-title .mana-pool { flex-wrap: wrap; flex-shrink: 1; }
+.forge-public-plays { display: grid; gap: 5px; max-block-size: min(230px, 30dvh); overflow: auto; }
+.forge-public-plays > button { display: grid; text-align: start; gap: 2px; }
+.forge-public-plays small { color: var(--nt-muted); }
+.forge-attachment-stack { display: grid; grid-template-areas: "cards"; flex: none; isolation: isolate; max-width: 100%; }
+.forge-attachment-stack > .forge-card { grid-area: cards; position: relative; width: calc(var(--face) * 1.394); }
+.forge-attachment-stack .forge-card-face { pointer-events: none; }
+.forge-attachment-stack :is(.forge-card-graphic, .forge-card-target-mark) { pointer-events: auto; }
 .forge-hand {
   display: grid; grid-template-rows: auto auto; min-block-size: calc(var(--forge-hand-card) * 1.394 + 42px); gap: 4px;
   border-top-color: color-mix(in srgb, var(--forge-brass) 36%, var(--nt-line));
@@ -324,7 +333,8 @@ button.forge-pile { cursor: pointer; }
 .forge-field .forge-card-face { aspect-ratio: 1; }
 .forge-field .forge-tapped .forge-card-graphic { transform: rotate(90deg); }
 .forge-card-stats { position: absolute; inset: auto 3px 3px; display: flex; align-items: flex-end; flex-wrap: wrap; gap: 2px; }
-.forge-card-pt, .forge-card-counters, .forge-card-colors, .forge-card-protection { padding: 1px 4px; color: var(--nt-text); background: var(--nt-surface); border: 1px solid var(--nt-line); border-radius: 4px; font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.forge-card-pt, .forge-card-counters, .forge-card-colors, .forge-card-protection, .forge-card-prepared { padding: 1px 4px; color: var(--nt-text); background: var(--nt-surface); border: 1px solid var(--nt-line); border-radius: 4px; font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.forge-card-prepared { border-color: var(--forge-brass); }
 .forge-card-colors { text-transform: capitalize; }
 .forge-card-protection { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: 2px; }
 .forge-card-protection svg { flex: none; }

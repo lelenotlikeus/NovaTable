@@ -14,7 +14,7 @@ import { CommanderBoard } from "../game/CommanderBoard";
 import { ForgeTable } from "../game/ForgeTable";
 import "./cube.css";
 
-export function CubeView({ user }: { user: UserProfile }) {
+export function CubeView({ user, onStandings }: { user: UserProfile; onStandings?: () => void }) {
   const { openArtworkMenu, artworkOverlay } = useCardArtworkMenu();
   const savedKey = `novatable.cube.active.${user.id}`;
   const [cube, setCube] = useState<CubeSession | null>(null);
@@ -107,9 +107,10 @@ export function CubeView({ user }: { user: UserProfile }) {
   return <section className={`cube-page${drafting || building ? " cube-workspace" : ""}`}>
     {!drafting && !building && <><header className="cube-heading"><div><span className="kicker">Draft → build → duel</span><h1>Vintage Cube</h1><p>Three packs. Forty-card decks. One champion.</p></div><a href={vintageCube.source} target="_blank" rel="noreferrer">MTGO · {vintageCube.cards.length} cards<br /><small>Effective {vintageCube.effectiveDate}</small></a></header>
     <p className="cube-disclaimer">{cube
-      ? cube.engine === "forge" ? "Forge tournament · The engine records each result. No league points." : "Assisted tabletop · Players confirm match results. No league points."
+      ? cube.engine === "forge" ? "Forge tournament · Only completed drafts with all real players count for Cube standings." : "Assisted tabletop · Players confirm match results. Unranked."
       : "New drafts use Forge on enabled servers. Otherwise, duels use the assisted tabletop."}</p></>}
     {error && <p className="cube-error" role="alert">{error}</p>}
+    {!drafting && !building && onStandings && <button type="button" className="secondary-button" onClick={onStandings}>View Cube standings</button>}
     {!cube ? <div className="cube-entry">
       <form className="card-panel" onSubmit={(e) => { e.preventDefault(); void attempt(async () => open(await newCube(user, name, size))); }}><h2>Create a draft</h2><label>Lobby name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} /></label><label>Players<select value={size} onChange={(e) => setSize(Number(e.target.value))}>{[2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n}>{n}</option>)}</select></label><button disabled={busy}>Create Vintage Cube lobby</button></form>
       <form className="card-panel" onSubmit={(e) => { e.preventDefault(); void attempt(async () => open(await actCube(code.trim().toUpperCase(), user, { type: "join" }))); }}><h2>Join by code</h2><label>Lobby code<input value={code} onChange={(e) => setCode(e.target.value)} required /></label><button disabled={busy}>Join draft</button><p>{remoteApiEnabled ? "Share the code with friends signed in to NovaTable." : "Local development: use dev players, or accounts in this browser. For friends, run the online backend."}</p></form>
